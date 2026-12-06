@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142e30">
+  <title>Rapid Gazebo · 仿真建图</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" data-icon="layers" aria-hidden="true"></span>
+      <div><strong>Rapid Gazebo</strong><span>SIMULATION MAPPING</span></div>
+    </div>
+    <div class="top-project">
+      <span class="top-divider"></span>
+      <span class="top-project-icon" data-icon="folder" aria-hidden="true"></span>
+      <span id="top-name">仿真建图工作区</span>
+    </div>
+    <div class="top-actions">
+      <span id="save-state" class="save-state" role="status"><i></i>正在加载</span>
+      <button id="save" class="button top-save"><span data-icon="save"></span>保存项目</button>
+    </div>
+  </header>
+
+  <main id="studio" class="studio" aria-busy="true">
+    <aside class="sidebar" aria-label="项目与工具">
+      <section class="project-nav">
+        <h2>项目</h2>
+        <button id="new-project" class="button new-project"><span data-icon="plus"></span>新建项目</button>
+        <button id="open-projects" class="button all-projects"><span data-icon="folder"></span>已保存项目<span data-icon="chevron"></span></button>
+        <button id="rename" class="current-project" title="重命名当前项目">
+          <span class="project-symbol" data-icon="plan"></span>
+          <span id="side-name"></span><span class="current-edit" data-icon="edit"></span>
+        </button>
+      </section>
+      <section class="tool-section">
+        <h2>绘图工具</h2>
+        <div class="tools" aria-label="绘图工具">
+          <button class="tool active" data-tool="select" title="选择与移动 (V)" aria-pressed="true"><span data-icon="cursor"></span><span>选择与移动</span><kbd>V</kbd></button>
+          <button class="tool" data-tool="room" title="矩形围墙 (R)" aria-pressed="false"><span data-icon="rectangle"></span><span>矩形围墙</span><kbd>R</kbd></button>
+          <button class="tool" data-tool="wall" title="直线墙 (L)" aria-pressed="false"><span data-icon="line"></span><span>直线墙</span><kbd>L</kbd></button>
+          <button class="tool" data-tool="block" title="实体障碍物 (B)" aria-pressed="false"><span data-icon="box"></span><span>实体障碍物</span><kbd>B</kbd></button>
+        </div>
+      </section>
+      <section class="layer-section" aria-label="场景对象">
+        <div class="side-heading"><h2>场景对象</h2><span class="counter" id="layer-count">0</span></div>
+        <div id="layers" class="layer-list"></div>
+      </section>
+      <footer class="side-footer"><i></i>单位 <strong>m</strong><span>坐标系 <strong>ENU</strong></span></footer>
+    </aside>
+
+    <section class="workspace" aria-label="地图画布">
+      <div class="workspace-bar">
+        <div class="workspace-title"><span class="workspace-glyph" data-icon="grid"></span><div><h1>场景画布</h1><p id="mode-label">顶视平面 · XY</p></div></div>
+        <div class="view-switch" aria-label="画布视角">
+          <button id="view-2d" class="active" aria-pressed="true"><span data-icon="plan"></span>2D 俯视</button>
+          <button id="view-3d" aria-pressed="false"><span data-icon="cube"></span>3D 预览</button>
+        </div>
+        <button id="snap" class="button snap-button active" title="切换网格吸附" aria-pressed="true"><span data-icon="magnet"></span><span>0.25 m</span></button>
+      </div>
+      <div class="drawing">
+        <canvas id="scene" tabindex="0" aria-label="地图画布。在二维模式绘制和拖动对象，在三维模式拖动旋转视角。"></canvas>
+        <div id="north" class="north" aria-hidden="true"><b>N</b><span></span></div>
+        <div class="viewport-controls">
+          <button id="zoom-in" class="icon-button" title="放大" aria-label="放大" data-icon="plus"></button>
+          <button id="zoom-out" class="icon-button" title="缩小" aria-label="缩小" data-icon="minus"></button>
+          <button id="fit" class="icon-button" title="适合窗口" aria-label="适合窗口" data-icon="fit"></button>
+        </div>
+        <div class="viewport-footer" aria-hidden="true">
+          <div id="scale" class="map-scale"><span></span><b>2 m</b></div>
+          <div id="hint" class="canvas-hint">拖动对象移动 · 空格 + 拖动平移</div>
+        </div>
+      </div>
+      <footer class="workspace-footer"><span><i></i><b id="footer-mode">2D 顶视</b></span><span id="cursor-pos">X 0.00 &nbsp; Y 0.00</span><span id="zoom-label">100%</span></footer>
+    </section>
+
+    <aside class="inspector" aria-label="对象属性与仿真">
+      <div class="inspector-top"><span data-icon="sliders"></span><h2>属性检查器</h2></div>
+      <div class="inspector-scroll">
+        <section class="object-panel" id="object-panel" aria-label="选中对象"></section>
+        <section class="spawn-panel" aria-label="模型与起点">
+          <div class="panel-heading"><span class="panel-icon orange" data-icon="pin"></span><div><h3>模型与起点</h3><p>PX4 SITL</p></div></div>
+          <label class="field model-field"><span>仿真模型</span><select id="model"></select></label>
+          <div class="fields spawn-fields">
+            <label class="field"><span>X</span><div class="measure"><input id="spawn-x" type="number" step="0.25" min="-500" max="500"><small>m</small></div></label>
+            <label class="field"><span>Y</span><div class="measure"><input id="spawn-y" type="number" step="0.25" min="-500" max="500"><small>m</small></div></label>
+            <label class="field"><span>离地高度</span><div class="measure"><input id="spawn-z" type="number" step="0.1" min="0" max="100"><small>m</small></div></label>
+            <label class="field"><span>朝向</span><div class="measure"><input id="spawn-yaw" type="number" step="5" min="-360" max="360"><small>°</small></div></label>
+          </div>
+          <button id="select-spawn" class="place-spawn"><span data-icon="move"></span>在画布定位起点<span data-icon="arrow"></span></button>
+        </section>
+      </div>
+      <section class="sim-panel" aria-label="启动仿真">
+        <div class="sim-heading"><h3>仿真</h3><span id="sim-state" class="sim-state"><i></i>等待启动</span></div>
+        <button id="launch" class="button primary"><span data-icon="play"></span>启动 Gazebo<span data-icon="external"></span></button>
+        <div class="sim-actions">
+          <button id="export" class="quiet-button"><span data-icon="download"></span>导出 SDF</button>
+          <button id="show-log" class="quiet-button"><span data-icon="terminal"></span>运行日志</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="projects-dialog" class="modal">
+    <div class="modal-head"><div><h2>已保存项目</h2><p>打开此前保存的仿真场景。</p></div><button class="icon-button close-dialog" data-icon="x" aria-label="关闭"></button></div>
+    <div id="project-list" class="project-list"></div>
+  </dialog>
+  <dialog id="name-dialog" class="modal">
+    <form id="name-form">
+      <div class="modal-head"><h2 id="name-title">新建项目</h2><button type="button" class="icon-button close-dialog" data-icon="x" aria-label="关闭"></button></div>
+      <label class="field"><span>项目名称</span><input id="project-name" maxlength="60" required placeholder="例如：室内雷达测试场"></label>
+      <div class="modal-actions"><button type="button" class="button secondary close-dialog">取消</button><button id="name-submit" class="button primary" type="submit">创建项目</button></div>
+    </form>
+  </dialog>
+  <dialog id="log-dialog" class="modal log-dialog">
+    <div class="modal-head"><div><h2>Gazebo / PX4 运行日志</h2><p id="log-state"></p></div><button class="icon-button close-dialog" data-icon="x" aria-label="关闭"></button></div>
+    <pre id="log-output"></pre>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

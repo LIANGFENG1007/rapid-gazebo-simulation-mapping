@@ -306,12 +306,12 @@ kbd { color: #526d64; border: 1px solid #d8e5dc; border-radius: 4px; min-width: 
   .object-panel { border-right: 1px solid var(--line); }
 }
 
-.roof-option {
+.scene-option {
   display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--line);
   color: #375f54; font-size: calc(12px * var(--ui-text-scale, 1)); font-weight: 600; cursor: pointer;
 }
-.roof-option input { margin-left: auto; width: 15px; height: 15px; accent-color: var(--teal); }
-.roof-option svg { width: 15px; height: 15px; }
+.scene-option input { margin-left: auto; width: 15px; height: 15px; accent-color: var(--teal); }
+.scene-option svg { width: 15px; height: 15px; }
 .boundary-note { color: var(--muted); font-size: calc(11px * var(--ui-text-scale, 1)); }
 .model-preview-status { font-size: calc(11px * var(--ui-text-scale, 1)); color: var(--muted); margin: -3px 0 8px; }
 .model-preview-status.error { color: #9b501f; }

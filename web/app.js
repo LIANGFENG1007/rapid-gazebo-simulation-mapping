@@ -153,6 +153,7 @@ function showProject(project) {
   renderModels();
   renderSpawn();
   element("roof").checked = project.roof;
+  element("transparent-walls").checked = project.transparentWalls;
   setTool("select");
   setMode("2d");
   viewport.fit();
@@ -580,6 +581,11 @@ element("snap").addEventListener("click", () => {
 element("roof").addEventListener("change", () => {
   if (!state.project) return;
   state.project.roof = element("roof").checked;
+  changed();
+});
+element("transparent-walls").addEventListener("change", () => {
+  if (!state.project) return;
+  state.project.transparentWalls = element("transparent-walls").checked;
   changed();
 });
 element("select-spawn").addEventListener("click", () => { if (state.project) placeSpawn(); });

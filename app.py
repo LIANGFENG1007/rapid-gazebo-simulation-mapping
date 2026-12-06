@@ -86,7 +86,7 @@ def clean_item(value, boundary):
     }
 
 
-def clean_scene(value, boundary):
+def clean_scene(value, boundary, transparent_walls=False):
     if not isinstance(value, dict):
         raise ClientError("项目格式无效。")
     items = value.get("items")
@@ -96,8 +96,9 @@ def clean_scene(value, boundary):
     model = spawn.get("model")
     if not isinstance(model, str) or not MODEL.fullmatch(model):
         raise ClientError("请选择有效的 PX4 模型。")
-    if value.get("boundary") != boundary or type(value.get("roof")) is not bool:
-        raise ClientError("外围墙标识或屋顶设置无效。")
+    transparent_walls = value.get("transparentWalls", transparent_walls)
+    if value.get("boundary") != boundary or type(value.get("roof")) is not bool or type(transparent_walls) is not bool:
+        raise ClientError("外围墙或屋顶设置无效。")
     items = [clean_item(item, boundary) for item in items]
     if len({item["id"] for item in items}) != len(items):
         raise ClientError("场景对象标识重复。")
@@ -108,7 +109,7 @@ def clean_scene(value, boundary):
         raise ClientError("外围墙的位置固定在坐标原点。")
     return {
         "name": title(value.get("name")), "items": items,
-        "boundary": boundary, "roof": value["roof"],
+        "boundary": boundary, "roof": value["roof"], "transparentWalls": transparent_walls,
         "spawn": {"model": model, "x": number(spawn.get("x"), -500, 500),
                   "y": number(spawn.get("y"), -500, 500),
                   "z": number(spawn.get("z"), 0, 100),
@@ -154,6 +155,7 @@ def initialize_boundary(project):
         perimeter.update(x=0, y=0, yaw=0)
     project["boundary"] = perimeter["id"]
     project["roof"] = True
+    project["transparentWalls"] = False
     return project
 
 
@@ -179,6 +181,7 @@ class ProjectStore:
                 raise ClientError("找不到项目。", 404) from None
             if "boundary" not in project:
                 self.write(initialize_boundary(project))
+            project.setdefault("transparentWalls", False)
             return project
 
     def write(self, project):
@@ -199,7 +202,7 @@ class ProjectStore:
     def save(self, project_id, data):
         with self.lock:
             saved = self.get(project_id)
-            scene = clean_scene(data, saved["boundary"])
+            scene = clean_scene(data, saved["boundary"], saved["transparentWalls"])
             return self.write({"id": project_id, "updated": utc_now(), **scene})
 
     def list(self):
@@ -306,10 +309,12 @@ def sdf_bytes(project, px4_plugins=()):
         add(model, "pose", vector(item["x"], item["y"], 0, 0, 0, math.radians(item["yaw"])))
         link = add(model, "link", name="structure")
         rgb = [int(item["color"][index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        perimeter = item["id"] == project["boundary"]
+        transparency = "0.72" if perimeter and project.get("transparentWalls", False) else None
         for index, (x, y, width, depth) in enumerate(pieces(item), 1):
             box(link, f"part_{index}", vector(width, depth, item["height"]),
-                vector(x, y, item["height"] / 2, 0, 0, 0), vector(*rgb, 1))
-        if item["id"] == project["boundary"] and project["roof"]:
+                vector(x, y, item["height"] / 2, 0, 0, 0), vector(*rgb, 1), transparency=transparency)
+        if perimeter and project["roof"]:
             box(link, "roof", vector(item["width"], item["depth"], 0.08),
                 vector(0, 0, item["height"] + 0.04, 0, 0, 0), "0.59 0.83 0.81 1", "0.72")
 

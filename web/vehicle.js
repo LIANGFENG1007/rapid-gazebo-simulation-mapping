@@ -61,7 +61,8 @@ function depthVertices(boxes) {
   function quad(a, b, c, d) {
     for (const p of [a, b, c, a, c, d]) vertices.push(...p);
   }
-  for (const { polygon, height } of boxes) {
+  for (const { polygon, height, transparent } of boxes) {
+    if (transparent) continue;
     const base = polygon.map(({ x, y }) => [x, y, 0]);
     const top = polygon.map(({ x, y }) => [x, y, height]);
     quad(...top);

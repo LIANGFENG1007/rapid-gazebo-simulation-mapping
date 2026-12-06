@@ -7,6 +7,7 @@ const RULER = 26;
 const ORBIT_DRAG_PIXEL_BUDGET = 950_000;
 const ACTIVE = "#087663";
 const ORANGE = "#ba622c";
+const TRANSPARENT_WALL_OPACITY = 0.28;
 
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const round = (value) => Math.round(value * 10000) / 10000;
@@ -335,7 +336,10 @@ export class Viewport {
       ctx.fillStyle = "#fbfdf756";
       ctx.fill();
     }
-    for (const item of items) this.drawItem(item, state.selection === item.id);
+    for (const item of items) {
+      const transparent = state.project.transparentWalls && item.id === state.project.boundary;
+      this.drawItem(item, state.selection === item.id, false, transparent);
+    }
     if (state.preview) this.drawItem(state.preview, true, true);
     if (state.project) this.spawn(this.pixel(state.project.spawn), state.project.spawn.yaw, state.selection === "spawn");
 
@@ -352,7 +356,7 @@ export class Viewport {
     this.rulers(ticks);
   }
 
-  drawItem(item, selected, draft = false) {
+  drawItem(item, selected, draft = false, transparent = false) {
     const ctx = this.ctx;
     ctx.save();
     for (const [x, y, width, depth] of pieces(item)) {
@@ -362,9 +366,12 @@ export class Viewport {
       ctx.fillStyle = draft ? "#3b9c7d80" : item.color;
       ctx.strokeStyle = selected ? ACTIVE : shade(item.color, -0.28);
       ctx.lineWidth = selected ? 1.1 : 0.8;
+      ctx.globalAlpha = transparent ? TRANSPARENT_WALL_OPACITY : 1;
       ctx.fill();
+      ctx.globalAlpha = transparent && !selected ? 0.58 : 1;
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
 
     const vertices = outline(item).map((point) => this.pixel(point));
     if (selected && !draft && item.kind !== "wall") {
@@ -432,6 +439,7 @@ export class Viewport {
         return pieces(item).map(([x, y, width, depth]) => ({
           id: item.id,
           height: item.height,
+          transparent: scene.transparentWalls && item.id === scene.boundary,
           colors,
           polygon: corners(width, depth).map((point) =>
             toWorld(item, { x: x + point.x, y: y + point.y })),
@@ -503,9 +511,9 @@ export class Viewport {
     ctx.stroke();
 
     const faces = [];
-    const addFace = (points, color, selected) => {
+    const addFace = (points, color, selected, transparent) => {
       const distance = points.reduce((sum, point) => sum + point.distance, 0) / 4;
-      faces.push({ points, color, selected, distance });
+      faces.push({ points, color, selected, distance, transparent });
     };
     ctx.beginPath();
     for (const box of this.orbitBoxes(state.project)) {
@@ -520,9 +528,9 @@ export class Viewport {
         const c = top[next];
         const d = top[index];
         const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if (area < 0) addFace([a, b, c, d], box.colors[index % 2], selected);
+        if (area < 0) addFace([a, b, c, d], box.colors[index % 2], selected, box.transparent);
       }
-      addFace(top, box.colors[2], selected);
+      addFace(top, box.colors[2], selected, box.transparent);
     }
     ctx.fillStyle = "#35685a19";
     ctx.fill();
@@ -533,9 +541,12 @@ export class Viewport {
       ctx.lineWidth = face.selected ? 1.2 : 0.8;
       ctx.fillStyle = face.color;
       ctx.strokeStyle = face.selected ? "#176e5c" : "#42685f85";
+      ctx.globalAlpha = face.transparent ? TRANSPARENT_WALL_OPACITY : 1;
       ctx.fill();
+      ctx.globalAlpha = face.transparent && !face.selected ? 0.58 : 1;
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
 
     const boundary = state.project?.items.find((item) => item.id === state.project.boundary);
     if (state.project?.roof && boundary) {

@@ -81,9 +81,14 @@
       <div class="inspector-top"><span data-icon="sliders"></span><h2>属性检查器</h2></div>
       <div class="inspector-scroll">
         <section class="object-panel" id="object-panel" aria-label="选中对象"></section>
-        <label class="roof-option">
-          <span data-icon="layers"></span><span>透明屋顶</span><input id="roof" type="checkbox" checked>
-        </label>
+        <div role="group" aria-label="场景外观">
+          <label class="scene-option">
+            <span data-icon="rectangle"></span><span>外围墙透明</span><input id="transparent-walls" type="checkbox">
+          </label>
+          <label class="scene-option">
+            <span data-icon="layers"></span><span>透明屋顶</span><input id="roof" type="checkbox" checked>
+          </label>
+        </div>
         <section class="spawn-panel" aria-label="模型与起点">
           <div class="panel-heading"><span class="panel-icon orange" data-icon="pin"></span><div><h3>模型与起点</h3><p>PX4 SITL</p></div></div>
           <label class="field model-field"><span>仿真模型</span><select id="model"></select></label>

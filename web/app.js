@@ -99,6 +99,7 @@ function saveIndicator(message, status = "saved") {
 }
 
 function changed() {
+  viewport.sceneChanged();
   revision++;
   saveIndicator("未保存", "dirty");
   clearTimeout(saveTimer);
@@ -281,6 +282,7 @@ function setMode(mode) {
     button.setAttribute("aria-pressed", name === mode);
   }
   const plan = mode === "2d";
+  canvas.classList.toggle("orbit-view", !plan);
   element("mode-label").textContent = plan ? "顶视平面 · XY" : "空间视图 · XYZ";
   element("footer-mode").textContent = plan ? "2D 顶视" : "3D 预览";
   element("north").hidden = !plan;
@@ -368,6 +370,7 @@ function beginGesture(event) {
 
   if (state.mode === "3d") {
     gesture.kind = "orbit";
+    gesture.last = { x: event.clientX, y: event.clientY };
   } else if (state.space || event.button === 1) {
     gesture.kind = "pan";
   } else if (state.placeSpawn) {
@@ -415,19 +418,28 @@ function resizeItem(gesture, point) {
 }
 
 function updateGesture(event) {
+  const gesture = state.gesture;
+  if (state.mode === "3d") {
+    if (gesture?.kind === "orbit" && gesture.pointerId === event.pointerId) {
+      const dx = event.clientX - gesture.last.x;
+      const dy = event.clientY - gesture.last.y;
+      if (dx || dy) {
+        gesture.moved = true;
+        viewport.turn(dx, dy);
+        gesture.last = { x: event.clientX, y: event.clientY };
+      }
+    }
+    return;
+  }
   const pixel = viewport.point(event);
   const point = viewport.world(pixel);
-  if (state.mode === "2d") {
-    element("cursor-pos").textContent = `X ${point.x.toFixed(2)}  Y ${point.y.toFixed(2)}`;
-    state.pointer = snapPoint(point);
-  }
-  const gesture = state.gesture;
+  element("cursor-pos").textContent = `X ${point.x.toFixed(2)}  Y ${point.y.toFixed(2)}`;
+  state.pointer = snapPoint(point);
   if (!gesture || gesture.pointerId !== event.pointerId) {
     if (state.placeSpawn) viewport.invalidate();
     return;
   }
   if (length(gesture.pixel, pixel) > 2) gesture.moved = true;
-  if (gesture.kind === "orbit") viewport.turn(pixel.x - gesture.last.x, pixel.y - gesture.last.y);
   if (gesture.kind === "pan") viewport.pan(gesture.last, pixel);
   if (gesture.kind === "draw") state.preview = draftItem(gesture.start, snapPoint(point), gesture.tool);
   if (gesture.kind === "move" && gesture.moved) {
@@ -447,7 +459,7 @@ function finishGesture(event) {
   const gesture = state.gesture;
   if (!gesture || gesture.pointerId !== event.pointerId) return;
   state.gesture = null;
-  const cancelled = event.type === "pointercancel";
+  const cancelled = event.type !== "pointerup";
   if (gesture.kind === "draw" && state.preview && gesture.moved && !cancelled) {
     const item = state.preview;
     if (state.project.items.length >= 300) toast("每个项目最多可保存 300 个对象。", true);
@@ -477,6 +489,7 @@ canvas.addEventListener("pointerdown", beginGesture);
 canvas.addEventListener("pointermove", updateGesture);
 canvas.addEventListener("pointerup", finishGesture);
 canvas.addEventListener("pointercancel", finishGesture);
+canvas.addEventListener("lostpointercapture", finishGesture);
 canvas.addEventListener("pointerleave", () => {
   state.pointer = null;
   if (state.placeSpawn) viewport.invalidate();

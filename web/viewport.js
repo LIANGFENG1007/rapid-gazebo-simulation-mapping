@@ -2,6 +2,7 @@ const RAD = Math.PI / 180;
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
 const LABEL = '12px "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif';
 const RULER = 26;
+const ORBIT_DRAG_PIXEL_BUDGET = 950_000;
 const ACTIVE = "#087663";
 const ORANGE = "#ba622c";
 
@@ -51,11 +52,15 @@ function shade(hex, fraction) {
   return `rgb(${channels.map((value) => Math.round(value + (target - value) * Math.abs(fraction))).join(",")})`;
 }
 
-function path(ctx, points, close = true) {
-  ctx.beginPath();
+function appendPath(ctx, points, close = true) {
   ctx.moveTo(points[0].x, points[0].y);
   for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
   if (close) ctx.closePath();
+}
+
+function path(ctx, points, close = true) {
+  ctx.beginPath();
+  appendPath(ctx, points, close);
 }
 
 function line(ctx, x1, y1, x2, y2) {
@@ -100,6 +105,7 @@ export class Viewport {
     this.plan = { x: 0, y: 0, scale: 32 };
     this.orbit = { x: 0, y: 0, azimuth: -0.86, elevation: 0.65, scale: 26, base: 26, span: 28 };
     this.frame = null;
+    this.orbitScene = null;
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
@@ -108,8 +114,6 @@ export class Viewport {
     this.width = width;
     this.height = height;
     this.ratio = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(this.width * this.ratio);
-    this.canvas.height = Math.round(this.height * this.ratio);
     if (!this.initialFit && this.getState().project && width && height) this.fit();
     this.invalidate();
   }
@@ -197,6 +201,11 @@ export class Viewport {
     this.invalidate();
   }
 
+  sceneChanged() {
+    this.orbitScene = null;
+    this.invalidate();
+  }
+
   invalidate() {
     if (this.frame === null) {
       this.frame = requestAnimationFrame(() => {
@@ -209,13 +218,23 @@ export class Viewport {
   draw() {
     if (!this.width || !this.height) return;
     const state = this.getState();
-    const ctx = this.ctx;
-    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    const dragging = state.mode === "3d" && state.gesture?.kind === "orbit" && state.gesture.moved;
+    const budgetRatio = Math.max(1, Math.sqrt(ORBIT_DRAG_PIXEL_BUDGET / (this.width * this.height)));
+    const ratio = dragging ? Math.min(this.ratio, budgetRatio) : this.ratio;
+    const backingWidth = Math.round(this.width * ratio);
+    const backingHeight = Math.round(this.height * ratio);
+    if (this.canvas.width !== backingWidth) this.canvas.width = backingWidth;
+    if (this.canvas.height !== backingHeight) this.canvas.height = backingHeight;
+
+    this.ctx.setTransform(backingWidth / this.width, 0, 0, backingHeight / this.height, 0, 0);
     if (state.mode === "3d") this.drawOrbit(state);
     else this.drawPlan(state);
 
     const scale = state.mode === "3d" ? this.orbit.scale : this.plan.scale;
     const base = state.mode === "3d" ? this.orbit.base : this.zoomBase;
+    if (scale === this.reportedScale && base === this.reportedBase) return;
+    this.reportedScale = scale;
+    this.reportedBase = base;
     const options = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
     const unit = options.find((value) => value * scale > 42) || 100;
     this.metrics(unit, Math.min(150, unit * scale), Math.round(100 * scale / base));
@@ -381,68 +400,81 @@ export class Viewport {
     };
   }
 
+  orbitBoxes(scene) {
+    if (this.orbitScene?.project !== scene) {
+      const boxes = (scene?.items || []).flatMap((item) => {
+        const colors = [shade(item.color, -0.37), shade(item.color, -0.20), shade(item.color, 0.26)];
+        return pieces(item).map(([x, y, width, depth]) => ({
+          id: item.id,
+          height: item.height,
+          colors,
+          polygon: corners(width, depth).map((point) =>
+            toWorld(item, { x: x + point.x, y: y + point.y })),
+        }));
+      });
+      this.orbitScene = { project: scene, boxes };
+    }
+    return this.orbitScene?.boxes || [];
+  }
+
   drawOrbit(state) {
     const ctx = this.ctx;
     const project = this.projection();
     const { x, y, span } = this.orbit;
-    const gradient = ctx.createLinearGradient(0, 0, 0, this.height);
-    gradient.addColorStop(0, "#dcebe4");
-    gradient.addColorStop(1, "#f1f5ed");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.clearRect(0, 0, this.width, this.height);
 
     const floor = corners(span, span).map((point) => project({ x: point.x + x, y: point.y + y }));
-    ctx.save();
+    path(ctx, floor.map((point) => ({ x: point.x, y: point.y + 5 })));
+    ctx.fillStyle = "#c4d7cc";
+    ctx.fill();
     path(ctx, floor);
     ctx.fillStyle = "#eaf2e8";
-    ctx.shadowColor = "#34554b35";
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 11;
-    ctx.fill();
-    ctx.restore();
-    path(ctx, floor);
     ctx.strokeStyle = "#b4cfc1";
     ctx.lineWidth = 1;
+    ctx.fill();
     ctx.stroke();
 
     const step = Math.max(1, Math.ceil(span / 36));
     ctx.strokeStyle = "#cfdfd5";
+    ctx.beginPath();
     for (let tick = -span / 2 + step; tick < span / 2; tick += step) {
       const a = project({ x: x + tick, y: y - span / 2 });
       const b = project({ x: x + tick, y: y + span / 2 });
       const c = project({ x: x - span / 2, y: y + tick });
       const d = project({ x: x + span / 2, y: y + tick });
-      line(ctx, a.x, a.y, b.x, b.y);
-      line(ctx, c.x, c.y, d.x, d.y);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
     }
+    ctx.stroke();
 
     const faces = [];
-    for (const item of state.project?.items || []) {
-      const selected = state.selection === item.id;
-      for (const [pieceX, pieceY, width, depth] of pieces(item)) {
-        const polygon = corners(width, depth).map((point) =>
-          toWorld(item, { x: pieceX + point.x, y: pieceY + point.y }));
-        const ground = polygon.map((point) => project(point));
-        const top = polygon.map((point) => project(point, item.height));
-        path(ctx, ground.map((point) => ({ x: point.x + 4, y: point.y + 3 })));
-        ctx.fillStyle = "#35685a19";
-        ctx.fill();
-        for (let index = 0; index < 4; index++) {
-          const next = (index + 1) % 4;
-          const a = ground[index];
-          const b = ground[next];
-          const c = top[next];
-          const d = top[index];
-          const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-          if (area < 0) faces.push({
-            points: [a, b, c, d], color: shade(item.color, index % 2 ? -0.20 : -0.37), selected,
-          });
-        }
-        faces.push({ points: top, color: shade(item.color, 0.26), selected });
+    const addFace = (points, color, selected) => {
+      const distance = points.reduce((sum, point) => sum + point.distance, 0) / 4;
+      faces.push({ points, color, selected, distance });
+    };
+    ctx.beginPath();
+    for (const box of this.orbitBoxes(state.project)) {
+      const selected = state.selection === box.id;
+      const ground = box.polygon.map((point) => project(point));
+      const top = box.polygon.map((point) => project(point, box.height));
+      appendPath(ctx, ground.map((point) => ({ x: point.x + 4, y: point.y + 3 })));
+      for (let index = 0; index < 4; index++) {
+        const next = (index + 1) % 4;
+        const a = ground[index];
+        const b = ground[next];
+        const c = top[next];
+        const d = top[index];
+        const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (area < 0) addFace([a, b, c, d], box.colors[index % 2], selected);
       }
+      addFace(top, box.colors[2], selected);
     }
-    const distance = (face) => face.points.reduce((sum, point) => sum + point.distance, 0) / face.points.length;
-    faces.sort((a, b) => distance(a) - distance(b));
+    ctx.fillStyle = "#35685a19";
+    ctx.fill();
+
+    faces.sort((a, b) => a.distance - b.distance);
     for (const face of faces) {
       path(ctx, face.points);
       ctx.lineWidth = face.selected ? 1.2 : 0.8;

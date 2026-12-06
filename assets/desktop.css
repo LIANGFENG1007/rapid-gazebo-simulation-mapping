@@ -43,3 +43,16 @@ headerbar.rapid-titlebar {
 }
 .rapid-titlebar button.titlebutton:hover { background: #355653; }
 .rapid-titlebar button.titlebutton.close:hover { color: #fff; background: #98534b; }
+
+.rapid-titlebar button.rapid-zoom {
+  min-height: 30px;
+  padding: 0 9px;
+  color: #d7ece3;
+  background: #1e3a3b;
+  border: 1px solid #42605c;
+  border-radius: 6px;
+  box-shadow: none;
+  text-shadow: none;
+}
+.rapid-titlebar button.rapid-zoom:hover,
+.rapid-titlebar button.rapid-zoom:checked { background: #365755; }

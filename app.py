@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 import webbrowser
 import xml.etree.ElementTree as ET
 
+from model_preview import ModelPreview, PreviewError
+
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -32,6 +34,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/viewport.js": ("viewport.js", "text/javascript; charset=utf-8"),
+    "/vehicle.js": ("vehicle.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -57,7 +60,7 @@ def number(value, low, high):
     return round(value, 5)
 
 
-def clean_item(value):
+def clean_item(value, boundary):
     if not isinstance(value, dict):
         raise ClientError("场景对象格式无效。")
     kind = value.get("kind")
@@ -67,8 +70,9 @@ def clean_item(value):
         raise ClientError("场景对象类型或标识无效。")
     if not isinstance(color, str) or not COLOR.fullmatch(color):
         raise ClientError("请输入有效的墙体颜色。")
-    width = number(value.get("width"), 0.1, 200)
-    depth = number(value.get("depth"), 0.1, 200)
+    max_side = 1400 if item_id == boundary else 200
+    width = number(value.get("width"), 0.1, max_side)
+    depth = number(value.get("depth"), 0.1, max_side)
     thickness = number(value.get("thickness"), 0.02, 10)
     if kind == "room" and thickness * 2 >= min(width, depth):
         raise ClientError("墙厚必须小于围墙较短一边的一半。")
@@ -82,21 +86,29 @@ def clean_item(value):
     }
 
 
-def clean_scene(value):
+def clean_scene(value, boundary):
     if not isinstance(value, dict):
         raise ClientError("项目格式无效。")
     items = value.get("items")
     spawn = value.get("spawn")
-    if not isinstance(items, list) or len(items) > 300 or not isinstance(spawn, dict):
+    if not isinstance(items, list) or len(items) > 301 or not isinstance(spawn, dict):
         raise ClientError("场景对象数量或起点格式无效。")
     model = spawn.get("model")
     if not isinstance(model, str) or not MODEL.fullmatch(model):
         raise ClientError("请选择有效的 PX4 模型。")
-    items = [clean_item(item) for item in items]
+    if value.get("boundary") != boundary or type(value.get("roof")) is not bool:
+        raise ClientError("外围墙标识或屋顶设置无效。")
+    items = [clean_item(item, boundary) for item in items]
     if len({item["id"] for item in items}) != len(items):
         raise ClientError("场景对象标识重复。")
+    perimeter = next((item for item in items if item["id"] == boundary), None)
+    if not perimeter or perimeter["kind"] != "room":
+        raise ClientError("项目必须保留外围墙。")
+    if any(perimeter[key] for key in ("x", "y", "yaw")):
+        raise ClientError("外围墙的位置固定在坐标原点。")
     return {
         "name": title(value.get("name")), "items": items,
+        "boundary": boundary, "roof": value["roof"],
         "spawn": {"model": model, "x": number(spawn.get("x"), -500, 500),
                   "y": number(spawn.get("y"), -500, 500),
                   "z": number(spawn.get("z"), 0, 100),
@@ -119,6 +131,32 @@ def demo_items():
     ]
 
 
+def initialize_boundary(project):
+    # The original sample already contains a centered outer wall.
+    items = project["items"]
+    perimeter = next((item for item in items if item["kind"] == "room"
+                      and item["name"] in ("场地围墙", "外围墙")), None)
+    if perimeter is None:
+        # Enclose existing content without moving its geometry.
+        spans = [math.hypot(item["width"], item["depth"]) / 2 for item in items]
+        spawn = project["spawn"]
+        width = max([abs(spawn["x"]) + 1, 5] +
+                    [abs(item["x"]) + span + 1 for item, span in zip(items, spans)])
+        depth = max([abs(spawn["y"]) + 1, 5] +
+                    [abs(item["y"]) + span + 1 for item, span in zip(items, spans)])
+        perimeter = {
+            "id": uuid4().hex, "kind": "room", "name": "外围墙", "x": 0, "y": 0,
+            "width": min(1400, math.ceil(width * 2)), "depth": min(1400, math.ceil(depth * 2)),
+            "height": 2.8, "thickness": 0.22, "yaw": 0, "color": "#48837f",
+        }
+        items.insert(0, perimeter)
+    else:
+        perimeter.update(x=0, y=0, yaw=0)
+    project["boundary"] = perimeter["id"]
+    project["roof"] = True
+    return project
+
+
 class ProjectStore:
     def __init__(self, directory):
         self.directory = directory
@@ -134,10 +172,14 @@ class ProjectStore:
 
     def get(self, project_id):
         path = self.path(project_id)
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            raise ClientError("找不到项目。", 404) from None
+        with self.lock:
+            try:
+                project = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                raise ClientError("找不到项目。", 404) from None
+            if "boundary" not in project:
+                self.write(initialize_boundary(project))
+            return project
 
     def write(self, project):
         path = self.path(project["id"])
@@ -148,16 +190,17 @@ class ProjectStore:
 
     def create(self, name, items=None):
         with self.lock:
-            return self.write({
+            return self.write(initialize_boundary({
                 "id": uuid4().hex, "name": title(name), "updated": utc_now(),
                 "items": items or [],
                 "spawn": {"model": DEFAULT_MODEL, "x": -4, "y": 0, "z": 0, "yaw": 0},
-            })
+            }))
 
     def save(self, project_id, data):
         with self.lock:
-            self.get(project_id)
-            return self.write({"id": project_id, "updated": utc_now(), **clean_scene(data)})
+            saved = self.get(project_id)
+            scene = clean_scene(data, saved["boundary"])
+            return self.write({"id": project_id, "updated": utc_now(), **scene})
 
     def list(self):
         with self.lock:
@@ -192,12 +235,14 @@ def add(parent, tag, text=None, **attrs):
     return element
 
 
-def box(link, name, size, local_pose, rgba):
+def box(link, name, size, local_pose, rgba, transparency=None):
     for tag in ("collision", "visual"):
         shape = add(link, tag, name=f"{name}_{tag}")
         add(shape, "pose", local_pose)
         add(add(add(shape, "geometry"), "box"), "size", size)
         if tag == "visual":
+            if transparency:
+                add(shape, "transparency", transparency)
             material = add(shape, "material")
             add(material, "ambient", rgba)
             add(material, "diffuse", rgba)
@@ -264,6 +309,9 @@ def sdf_bytes(project, px4_plugins=()):
         for index, (x, y, width, depth) in enumerate(pieces(item), 1):
             box(link, f"part_{index}", vector(width, depth, item["height"]),
                 vector(x, y, item["height"] / 2, 0, 0, 0), vector(*rgb, 1))
+        if item["id"] == project["boundary"] and project["roof"]:
+            box(link, "roof", vector(item["width"], item["depth"], 0.08),
+                vector(0, 0, item["height"] + 0.04, 0, 0, 0), "0.59 0.83 0.81 1", "0.72")
 
     ET.indent(sdf, space="  ")
     return ET.tostring(sdf, encoding="utf-8", xml_declaration=True)
@@ -502,6 +550,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply((WEB / filename).read_bytes(), mime=mime)
             elif method == "GET" and path == "/api/config":
                 self.reply({"models": sim.models(), "available": sim.available(), "px4": str(sim.px4_dir)})
+            elif method == "GET" and (match := re.fullmatch(r"/api/model-preview/(gz_[a-z0-9_]+)", path)):
+                model = match[1]
+                if model not in sim.models():
+                    raise ClientError("找不到所选 PX4 机型。", 404)
+                try:
+                    mesh = self.server.preview.read(model[3:])
+                except PreviewError as error:
+                    self.log_error("%s: %s", model, error)
+                    raise ClientError(str(error), 422) from error
+                self.reply(mesh, mime="application/octet-stream")
             elif path == "/api/projects" and method == "GET":
                 self.reply(store.list())
             elif path == "/api/projects" and method == "POST":
@@ -557,6 +615,7 @@ def create_server(port, data, px4_dir, headless=False, *, quiet=False):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.store = store
     server.sim = sim
+    server.preview = ModelPreview(data / "model-preview", sim.model_dir)
     server.quiet = quiet
     return server
 

@@ -1,4 +1,5 @@
 import { Viewport, clamp, length, rotate, round } from "./viewport.js";
+import { decodeVehicle } from "./vehicle.js";
 
 const icons = {
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
@@ -30,14 +31,14 @@ const icons = {
   x: '<path d="m6 6 12 12M18 6 6 18"/>',
 };
 
-const toolName = { room: "矩形围墙", wall: "直线墙", block: "实体障碍物" };
+const toolName = { room: "矩形障碍物", wall: "直线墙", block: "实体障碍物" };
 const toolIcon = { room: "rectangle", wall: "line", block: "box" };
 const element = (id) => document.getElementById(id);
 const canvas = element("scene");
 const state = {
   project: null, mode: "2d", tool: "select", selection: null, snap: true,
   pointer: null, preview: null, placeSpawn: false, gesture: null, space: false,
-  models: [], configAvailable: false, simulation: null,
+  models: [], configAvailable: false, simulation: null, vehicle: null,
 };
 
 let revision = 0;
@@ -48,6 +49,7 @@ let changingProject = false;
 let toastTimer;
 let simulationBusy = false;
 let nameAction;
+let vehicleRequest;
 
 function icon(name) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`;
@@ -150,6 +152,7 @@ function showProject(project) {
   renderObject();
   renderModels();
   renderSpawn();
+  element("roof").checked = project.roof;
   setTool("select");
   setMode("2d");
   viewport.fit();
@@ -192,19 +195,21 @@ function renderObject() {
     const isSpawn = state.selection === "spawn";
     panel.innerHTML = `<div class="panel-heading"><span class="panel-icon">${icon(isSpawn ? "pin" : "cursor")}</span>
       <div><h3>${isSpawn ? "模型起点" : "未选择对象"}</h3></div></div>
-      <p class="empty-object">${isSpawn ? "拖动橙色标记调整位置，也可在下方输入坐标。" : "选择墙体或障碍物以编辑尺寸及颜色。"}</p>`;
+      <p class="empty-object">${isSpawn ? "在 2D 俯视拖动橙色标记，或在下方输入坐标。" : "选择墙体或障碍物以编辑尺寸及颜色。"}</p>`;
     return;
   }
+  const perimeter = item.id === state.project.boundary;
   const size = field("width", item.kind === "wall" ? "墙长" : "宽度", 0.1)
     + (item.kind === "wall" ? field("thickness", "墙厚", 0.02) : field("depth", "长度", 0.1))
     + field("height", item.kind === "block" ? "高度" : "墙高", 0.1)
     + (item.kind === "room" ? field("thickness", "墙厚", 0.02) : field("yaw", "旋转", 5, "°"));
   panel.innerHTML = `<div class="panel-heading"><span class="panel-icon">${icon(toolIcon[item.kind])}</span>
-    <div><h3 id="object-title"></h3><p>${toolName[item.kind]}</p></div></div>
+    <div><h3 id="object-title"></h3><p>${perimeter ? "外围墙 · 固定在原点" : toolName[item.kind]}</p></div></div>
     <label class="field object-name-field"><span>对象名称</span><input data-field="name" maxlength="60"></label>
     <div class="fields">${size}</div>
     <div class="color-row"><label class="color-field"><input data-field="color" type="color"><span>颜色</span><code></code></label>
-    <button class="quiet-button delete" id="delete-object">${icon("trash")}删除</button></div>`;
+    ${perimeter ? '<span class="boundary-note">必备围墙</span>'
+      : `<button class="quiet-button delete" id="delete-object">${icon("trash")}删除</button>`}</div>`;
   refreshObjectValues(item);
 
   for (const input of panel.querySelectorAll("[data-field]")) {
@@ -213,8 +218,9 @@ function renderObject() {
       if (key === "name") item.name = input.value.trim() || item.name;
       else if (key === "color") item.color = input.value;
       else if (input.value !== "" && Number.isFinite(input.valueAsNumber)) {
+        const maxSide = perimeter ? 1400 : 200;
         const limits = {
-          width: [0.1, 200], depth: [0.1, 200], height: [0.05, 50],
+          width: [0.1, maxSide], depth: [0.1, maxSide], height: [0.05, 50],
           thickness: [0.02, 10], yaw: [-360, 360],
         };
         if (item.kind === "room") {
@@ -230,7 +236,7 @@ function renderObject() {
     });
   }
 
-  element("delete-object").addEventListener("click", deleteObject);
+  element("delete-object")?.addEventListener("click", deleteObject);
 }
 
 function refreshObjectValues(item) {
@@ -243,7 +249,7 @@ function refreshObjectValues(item) {
 
 function deleteObject() {
   const item = currentItem();
-  if (!item) return;
+  if (!item || item.id === state.project.boundary) return;
   state.project.items = state.project.items.filter(({ id }) => id !== item.id);
   select(null);
   changed();
@@ -257,6 +263,50 @@ function renderModels() {
     gz_x500_depth: "X500 · 深度相机", gz_x500_lidar_3d_front: "X500 · 前向 3D LiDAR" };
   chooser.replaceChildren(...options.map((value) => new Option(names[value] || value, value)));
   chooser.value = active;
+}
+
+function renderVehicleStatus() {
+  const info = state.vehicle;
+  const inOrbit = state.mode === "3d";
+  const status = element("model-preview-status");
+  status.hidden = !inOrbit || !info || Boolean(info.mesh && !info.error);
+  status.textContent = info?.error || "正在加载三维机型…";
+  status.classList.toggle("error", Boolean(info?.error));
+  const focus = element("focus-model");
+  focus.hidden = !inOrbit;
+  focus.disabled = !info?.mesh || Boolean(info?.error);
+}
+
+async function loadVehicle() {
+  const model = state.project?.spawn.model;
+  if (state.mode !== "3d" || !model || state.vehicle?.model === model) {
+    renderVehicleStatus();
+    return;
+  }
+  vehicleRequest?.abort();
+  const request = new AbortController();
+  vehicleRequest = request;
+  state.vehicle = { model };
+  renderVehicleStatus();
+  viewport.invalidate();
+  try {
+    const response = await fetch(`/api/model-preview/${encodeURIComponent(model)}`, { signal: request.signal });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.error || "三维机型读取失败。");
+    }
+    const mesh = decodeVehicle(await response.arrayBuffer());
+    if (vehicleRequest === request) state.vehicle = { model, mesh };
+  } catch (error) {
+    if (vehicleRequest === request && !request.signal.aborted) {
+      state.vehicle = { model, error: error.message };
+    }
+  } finally {
+    if (vehicleRequest === request) {
+      renderVehicleStatus();
+      viewport.invalidate();
+    }
+  }
 }
 
 function renderSpawn() {
@@ -288,6 +338,7 @@ function setMode(mode) {
   element("north").hidden = !plan;
   element("snap").disabled = !plan;
   element("cursor-pos").hidden = !plan;
+  loadVehicle();
   updateHint();
   viewport.invalidate();
 }
@@ -308,14 +359,14 @@ function setTool(tool) {
 function updateHint() {
   const instructions = {
     select: "拖动对象移动 · 空格 + 拖动平移",
-    room: "按住并拖动，绘制矩形外墙",
+    room: "按住并拖动，绘制矩形障碍物",
     wall: "按住并拖动，绘制直线墙",
     block: "按住并拖动，绘制实体障碍物",
   };
-  const message = state.mode === "3d" ? "拖动旋转 · 滚轮缩放"
+  const message = state.mode === "3d" ? "左键旋转 · 中键拖动平移 · 滚轮缩放"
     : state.placeSpawn ? "点击画布放置模型起点 · Esc 取消" : instructions[state.tool];
   element("hint").textContent = message;
-  canvas.style.cursor = state.gesture?.kind === "orbit" || state.gesture?.kind === "pan" ? "grabbing"
+  canvas.style.cursor = ["orbit", "orbit-pan", "pan"].includes(state.gesture?.kind) ? "grabbing"
     : state.space || state.mode === "3d" ? "grab" : state.placeSpawn || state.tool !== "select" ? "crosshair" : "default";
 }
 
@@ -369,7 +420,7 @@ function beginGesture(event) {
   let gesture = { pointerId: event.pointerId, pixel, point, last: pixel, moved: false };
 
   if (state.mode === "3d") {
-    gesture.kind = "orbit";
+    gesture.kind = event.button === 1 || state.space ? "orbit-pan" : "orbit";
     gesture.last = { x: event.clientX, y: event.clientY };
   } else if (state.space || event.button === 1) {
     gesture.kind = "pan";
@@ -394,7 +445,8 @@ function beginGesture(event) {
     } else {
       const target = viewport.itemAt(point, state.project.items);
       select(target?.id || null);
-      gesture = target ? { ...gesture, kind: "move", item: target, original: { ...target } } : null;
+      gesture = target && target.id !== state.project.boundary
+        ? { ...gesture, kind: "move", item: target, original: { ...target } } : null;
     }
   }
   state.gesture = gesture;
@@ -405,9 +457,14 @@ function beginGesture(event) {
 function resizeItem(gesture, point) {
   const { item, original, handle } = gesture;
   const local = rotate(point.x - original.x, point.y - original.y, -original.yaw);
+  const min = item.kind === "room" ? Math.max(0.1, item.thickness * 2 + 0.02) : 0.1;
+  if (item.id === state.project.boundary) {
+    item.width = round(clamp(snapped(local.x * handle.signX * 2), min, 1400));
+    item.depth = round(clamp(snapped(local.y * handle.signY * 2), min, 1400));
+    return;
+  }
   const anchorX = -handle.signX * original.width / 2;
   const anchorY = -handle.signY * original.depth / 2;
-  const min = item.kind === "room" ? Math.max(0.1, item.thickness * 2 + 0.02) : 0.1;
   const width = clamp(snapped((local.x - anchorX) * handle.signX), min, 200);
   const depth = clamp(snapped((local.y - anchorY) * handle.signY), min, 200);
   const delta = rotate(anchorX + handle.signX * width / 2, anchorY + handle.signY * depth / 2, original.yaw);
@@ -420,12 +477,13 @@ function resizeItem(gesture, point) {
 function updateGesture(event) {
   const gesture = state.gesture;
   if (state.mode === "3d") {
-    if (gesture?.kind === "orbit" && gesture.pointerId === event.pointerId) {
+    if (gesture && gesture.pointerId === event.pointerId) {
       const dx = event.clientX - gesture.last.x;
       const dy = event.clientY - gesture.last.y;
       if (dx || dy) {
         gesture.moved = true;
-        viewport.turn(dx, dy);
+        if (gesture.kind === "orbit-pan") viewport.panOrbit(dx, dy);
+        else viewport.turn(dx, dy);
         gesture.last = { x: event.clientX, y: event.clientY };
       }
     }
@@ -462,10 +520,10 @@ function finishGesture(event) {
   const cancelled = event.type !== "pointerup";
   if (gesture.kind === "draw" && state.preview && gesture.moved && !cancelled) {
     const item = state.preview;
-    if (state.project.items.length >= 300) toast("每个项目最多可保存 300 个对象。", true);
+    if (state.project.items.length >= 301) toast("每个项目最多可保存 300 个内部对象。", true);
     else if (item.width >= 0.24 && (item.kind === "wall" || item.depth >= 0.24)) {
       item.id = crypto.randomUUID().replaceAll("-", "");
-      const count = state.project.items.filter((saved) => saved.kind === item.kind).length + 1;
+      const count = state.project.items.filter((saved) => saved.kind === item.kind && saved.id !== state.project.boundary).length + 1;
       item.name = `${toolName[item.kind]} ${count}`;
       state.project.items.push(item);
       select(item.id);
@@ -503,6 +561,14 @@ for (const button of document.querySelectorAll(".tool")) button.addEventListener
 element("view-2d").addEventListener("click", () => setMode("2d"));
 element("view-3d").addEventListener("click", () => setMode("3d"));
 element("fit").addEventListener("click", () => viewport.fit());
+element("focus-model").addEventListener("click", () => {
+  select("spawn");
+  viewport.focusVehicle();
+});
+canvas.addEventListener("vehicle-unavailable", () => {
+  state.vehicle.error = "当前图形环境无法显示三维机型。";
+  renderVehicleStatus();
+});
 element("zoom-in").addEventListener("click", () => viewport.zoom(1.22));
 element("zoom-out").addEventListener("click", () => viewport.zoom(1 / 1.22));
 element("snap").addEventListener("click", () => {
@@ -511,10 +577,16 @@ element("snap").addEventListener("click", () => {
   element("snap").setAttribute("aria-pressed", state.snap);
   element("snap").lastElementChild.textContent = state.snap ? "0.25 m" : "自由";
 });
+element("roof").addEventListener("change", () => {
+  if (!state.project) return;
+  state.project.roof = element("roof").checked;
+  changed();
+});
 element("select-spawn").addEventListener("click", () => { if (state.project) placeSpawn(); });
 element("model").addEventListener("change", () => {
   state.project.spawn.model = element("model").value;
   changed();
+  loadVehicle();
 });
 for (const key of ["x", "y", "z", "yaw"]) {
   element(`spawn-${key}`).addEventListener("change", (event) => {

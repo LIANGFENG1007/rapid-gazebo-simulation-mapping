@@ -1,3 +1,5 @@
+import { VehicleView, vehicleCenter } from "./vehicle.js";
+
 const RAD = Math.PI / 180;
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
 const LABEL = '12px "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif';
@@ -103,7 +105,8 @@ export class Viewport {
     this.height = 0;
     this.zoomBase = 32;
     this.plan = { x: 0, y: 0, scale: 32 };
-    this.orbit = { x: 0, y: 0, azimuth: -0.86, elevation: 0.65, scale: 26, base: 26, span: 28 };
+    this.orbit = { x: 0, y: 0, z: 0, floorX: 0, floorY: 0,
+      azimuth: -0.86, elevation: 0.65, scale: 26, base: 26, span: 28 };
     this.frame = null;
     this.orbitScene = null;
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -131,7 +134,17 @@ export class Viewport {
     Object.assign(this.plan, { x: scene.width ? scene.x : 0, y: scene.depth ? scene.y : 0, scale: planScale });
     const resolution = Math.max(17, Math.hypot(scene.width, scene.depth));
     const orbitScale = Math.min(this.width * 0.68, this.height * 0.69) / resolution;
-    Object.assign(this.orbit, { x: this.plan.x, y: this.plan.y, scale: orbitScale, base: orbitScale, span: Math.max(22, resolution * 1.26) });
+    Object.assign(this.orbit, { x: this.plan.x, y: this.plan.y, z: 0, floorX: this.plan.x,
+      floorY: this.plan.y, scale: orbitScale, base: orbitScale, span: Math.max(22, resolution * 1.26) });
+    this.invalidate();
+  }
+
+  focusVehicle() {
+    const { project, vehicle } = this.getState();
+    if (!vehicle?.mesh) return;
+    const center = vehicleCenter(project.spawn, vehicle.mesh);
+    const scale = Math.min(this.width, this.height) * 0.4 / (2 * vehicle.mesh.radius);
+    Object.assign(this.orbit, { ...center, scale, base: scale });
     this.invalidate();
   }
 
@@ -188,6 +201,15 @@ export class Viewport {
     this.invalidate();
   }
 
+  panOrbit(dx, dy) {
+    const { azimuth, elevation, scale } = this.orbit;
+    const lateral = -dx / scale;
+    const toward = -dy / (scale * Math.sin(elevation));
+    this.orbit.x += -Math.sin(azimuth) * lateral + Math.cos(azimuth) * toward;
+    this.orbit.y += Math.cos(azimuth) * lateral + Math.sin(azimuth) * toward;
+    this.invalidate();
+  }
+
   zoom(factor, anchor = this.origin()) {
     if (this.getState().mode === "3d") {
       this.orbit.scale = clamp(this.orbit.scale * factor, this.orbit.base * 0.35, this.orbit.base * 4);
@@ -218,7 +240,7 @@ export class Viewport {
   draw() {
     if (!this.width || !this.height) return;
     const state = this.getState();
-    const dragging = state.mode === "3d" && state.gesture?.kind === "orbit" && state.gesture.moved;
+    const dragging = state.mode === "3d" && state.gesture?.moved;
     const budgetRatio = Math.max(1, Math.sqrt(ORBIT_DRAG_PIXEL_BUDGET / (this.width * this.height)));
     const ratio = dragging ? Math.min(this.ratio, budgetRatio) : this.ratio;
     const backingWidth = Math.round(this.width * ratio);
@@ -227,8 +249,11 @@ export class Viewport {
     if (this.canvas.height !== backingHeight) this.canvas.height = backingHeight;
 
     this.ctx.setTransform(backingWidth / this.width, 0, 0, backingHeight / this.height, 0, 0);
-    if (state.mode === "3d") this.drawOrbit(state);
-    else this.drawPlan(state);
+    if (state.mode === "3d") this.drawOrbit(state, ratio);
+    else {
+      this.vehicleView?.hide();
+      this.drawPlan(state);
+    }
 
     const scale = state.mode === "3d" ? this.orbit.scale : this.plan.scale;
     const base = state.mode === "3d" ? this.orbit.base : this.zoomBase;
@@ -386,7 +411,7 @@ export class Viewport {
   }
 
   projection() {
-    const { x, y, scale, azimuth, elevation } = this.orbit;
+    const { x, y, z: centerZ, scale, azimuth, elevation } = this.orbit;
     const [a, b, s, c] = [Math.cos(azimuth), Math.sin(azimuth), Math.sin(elevation), Math.cos(elevation)];
     const centerX = this.width / 2;
     const centerY = this.height * 0.54;
@@ -395,8 +420,8 @@ export class Viewport {
       const offsetY = point.y - y;
       const lateral = -b * offsetX + a * offsetY;
       const toward = a * offsetX + b * offsetY;
-      return { x: centerX + lateral * scale, y: centerY + (s * toward - c * z) * scale,
-        distance: c * toward + s * z };
+      return { x: centerX + lateral * scale, y: centerY + (s * toward - c * (z - centerZ)) * scale,
+        distance: c * toward + s * (z - centerZ) };
     };
   }
 
@@ -417,10 +442,38 @@ export class Viewport {
     return this.orbitScene?.boxes || [];
   }
 
-  drawOrbit(state) {
+  drawVehicle(state, project, ratio) {
+    const info = state.vehicle;
+    const spawn = state.project.spawn;
+    if (!info?.mesh || info.error || info.model !== spawn.model) {
+      this.vehicleView?.hide();
+      return false;
+    }
+    try {
+      this.vehicleView ??= new VehicleView(this.canvas);
+      const center = vehicleCenter(spawn, info.mesh);
+      const point = project(center, center.z);
+      const visible = this.vehicleView.draw({ mesh: info.mesh, spawn, center, point, orbit: this.orbit,
+        boxes: this.orbitBoxes(state.project), ratio });
+      if (visible) {
+        const labelOffset = Math.max(20, info.mesh.radius * this.orbit.scale * 0.82 + 16);
+        pill(this.ctx, "模型起点", point.x, point.y + labelOffset,
+          { font: LABEL, bg: "#fff7ec", border: "#eedac7", color: "#935025" });
+        return true;
+      }
+    } catch (error) {
+      console.warn(error);
+    }
+    this.vehicleView?.destroy();
+    this.vehicleView = null;
+    this.canvas.dispatchEvent(new Event("vehicle-unavailable"));
+    return false;
+  }
+
+  drawOrbit(state, ratio) {
     const ctx = this.ctx;
     const project = this.projection();
-    const { x, y, span } = this.orbit;
+    const { floorX: x, floorY: y, span } = this.orbit;
     ctx.clearRect(0, 0, this.width, this.height);
 
     const floor = corners(span, span).map((point) => project({ x: point.x + x, y: point.y + y }));
@@ -484,7 +537,19 @@ export class Viewport {
       ctx.stroke();
     }
 
-    if (state.project) {
+    const boundary = state.project?.items.find((item) => item.id === state.project.boundary);
+    if (state.project?.roof && boundary) {
+      path(ctx, outline(boundary).map((point) => project(point, boundary.height + 0.08)));
+      ctx.fillStyle = "#94cfc72e";
+      ctx.strokeStyle = "#429d9285";
+      ctx.lineWidth = 1.2;
+      ctx.fill();
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (state.project && !this.drawVehicle(state, project, ratio)) {
       const spawn = state.project.spawn;
       const start = project(spawn, 0);
       const marker = project(spawn, Math.max(0.2, spawn.z));

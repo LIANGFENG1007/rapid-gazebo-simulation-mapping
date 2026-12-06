@@ -39,7 +39,7 @@
         <h2>绘图工具</h2>
         <div class="tools" aria-label="绘图工具">
           <button class="tool active" data-tool="select" title="选择与移动 (V)" aria-pressed="true"><span data-icon="cursor"></span><span>选择与移动</span><kbd>V</kbd></button>
-          <button class="tool" data-tool="room" title="矩形围墙 (R)" aria-pressed="false"><span data-icon="rectangle"></span><span>矩形围墙</span><kbd>R</kbd></button>
+          <button class="tool" data-tool="room" title="矩形障碍物 (R)" aria-pressed="false"><span data-icon="rectangle"></span><span>矩形障碍物</span><kbd>R</kbd></button>
           <button class="tool" data-tool="wall" title="直线墙 (L)" aria-pressed="false"><span data-icon="line"></span><span>直线墙</span><kbd>L</kbd></button>
           <button class="tool" data-tool="block" title="实体障碍物 (B)" aria-pressed="false"><span data-icon="box"></span><span>实体障碍物</span><kbd>B</kbd></button>
         </div>
@@ -67,6 +67,7 @@
           <button id="zoom-in" class="icon-button" title="放大" aria-label="放大" data-icon="plus"></button>
           <button id="zoom-out" class="icon-button" title="缩小" aria-label="缩小" data-icon="minus"></button>
           <button id="fit" class="icon-button" title="适合窗口" aria-label="适合窗口" data-icon="fit"></button>
+          <button id="focus-model" class="icon-button" title="聚焦起点模型" aria-label="聚焦起点模型" data-icon="pin" hidden></button>
         </div>
         <div class="viewport-footer" aria-hidden="true">
           <div id="scale" class="map-scale"><span></span><b>2 m</b></div>
@@ -80,9 +81,13 @@
       <div class="inspector-top"><span data-icon="sliders"></span><h2>属性检查器</h2></div>
       <div class="inspector-scroll">
         <section class="object-panel" id="object-panel" aria-label="选中对象"></section>
+        <label class="roof-option">
+          <span data-icon="layers"></span><span>透明屋顶</span><input id="roof" type="checkbox" checked>
+        </label>
         <section class="spawn-panel" aria-label="模型与起点">
           <div class="panel-heading"><span class="panel-icon orange" data-icon="pin"></span><div><h3>模型与起点</h3><p>PX4 SITL</p></div></div>
           <label class="field model-field"><span>仿真模型</span><select id="model"></select></label>
+          <p id="model-preview-status" class="model-preview-status" role="status" hidden></p>
           <div class="fields spawn-fields">
             <label class="field"><span>X</span><div class="measure"><input id="spawn-x" type="number" step="0.25" min="-500" max="500"><small>m</small></div></label>
             <label class="field"><span>Y</span><div class="measure"><input id="spawn-y" type="number" step="0.25" min="-500" max="500"><small>m</small></div></label>

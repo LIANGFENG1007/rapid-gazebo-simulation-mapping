@@ -25,6 +25,7 @@ from app import ROOT, create_server, default_px4_dir
 APP_ID = "io.github.rapidgazebo.Mapping"
 APP_NAME = "Rapid Gazebo 仿真建图"
 APP_ICON = ROOT / "assets" / "rapid-gazebo.png"
+TEXT_SCALES = (80, 90, 100, 110, 125, 140, 150)
 
 
 class MappingApplication(Gtk.Application):
@@ -32,6 +33,12 @@ class MappingApplication(Gtk.Application):
         super().__init__(application_id=APP_ID)
         self.port = port
         self.data_dir = data_dir.expanduser().resolve()
+        self.scale_file = self.data_dir / "desktop" / "text-scale"
+        try:
+            scale = int(self.scale_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            scale = 100
+        self.text_scale = scale if scale in TEXT_SCALES else 100
         self.px4_dir = px4_dir
         self.server = None
         self.window = None
@@ -75,12 +82,14 @@ class MappingApplication(Gtk.Application):
         manager.register_script_message_handler("rapidWindow")
         manager.connect("script-message-received::rapidWindow", self.sync_titlebar)
         manager.add_style_sheet(WebKit2.UserStyleSheet.new(
-            ".topbar { display: none !important; } .studio { height: 100dvh !important; }",
+            ".topbar { display: none !important; } .studio { height: 100dvh !important; }"
+            f":root {{ --ui-text-scale: {self.text_scale / 100}; }}",
             WebKit2.UserContentInjectedFrames.TOP_FRAME,
             WebKit2.UserStyleLevel.USER,
         ))
         self.view = WebKit2.WebView(web_context=context, user_content_manager=manager)
         self.view.connect("close", lambda _view: self.window.destroy())
+        self.view.connect("load-changed", self.sync_text_scale)
         self.window.add(self.view)
         self.window.show_all()
         self.view.load_uri(f"http://127.0.0.1:{self.server.server_port}/")
@@ -121,6 +130,22 @@ class MappingApplication(Gtk.Application):
         header.pack_start(left)
 
         save_group = Gtk.Box(spacing=13)
+        self.zoom_style = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), self.zoom_style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        )
+        self.zoom_button = Gtk.MenuButton(valign=Gtk.Align.CENTER)
+        self.zoom_button.set_tooltip_text("调整界面文字比例")
+        self.zoom_button.get_style_context().add_class("rapid-zoom")
+        menu = Gtk.Menu()
+        for percent in TEXT_SCALES:
+            entry = Gtk.MenuItem(label=f"{percent}%")
+            entry.connect("activate", self.change_text_scale, percent)
+            menu.append(entry)
+        menu.show_all()
+        self.zoom_button.set_popup(menu)
+        save_group.pack_start(self.zoom_button, False, False, 0)
+        self.apply_text_scale()
         self.save_status = Gtk.Label(label="•  正在加载")
         self.save_status.get_style_context().add_class("rapid-status")
         save_group.pack_start(self.save_status, False, False, 0)
@@ -132,6 +157,34 @@ class MappingApplication(Gtk.Application):
         save_group.pack_start(self.save_button, False, False, 0)
         header.pack_end(save_group)
         return header
+
+    def change_text_scale(self, _item, percent):
+        self.text_scale = percent
+        self.apply_text_scale()
+        try:
+            self.scale_file.parent.mkdir(parents=True, exist_ok=True)
+            self.scale_file.write_text(f"{percent}\n", encoding="utf-8")
+        except OSError as error:
+            print(f"Could not save text scale: {error}", file=sys.stderr)
+
+    def apply_text_scale(self):
+        factor = self.text_scale / 100
+        self.zoom_button.set_label(f"文字 {self.text_scale}% ▾")
+        self.zoom_style.load_from_data(f"""
+          .rapid-titlebar .rapid-brand {{ font-size: {17 * factor:.2f}px; }}
+          .rapid-titlebar .rapid-project {{ font-size: {13 * factor:.2f}px; }}
+          .rapid-titlebar .rapid-status,
+          .rapid-titlebar button.rapid-save,
+          .rapid-titlebar button.rapid-zoom {{ font-size: {12 * factor:.2f}px; }}
+        """.encode())
+        if self.view:
+            self.view.evaluate_javascript(
+                f"document.documentElement.style.setProperty('--ui-text-scale', '{factor}');", -1,
+            )
+
+    def sync_text_scale(self, _view, event):
+        if event == WebKit2.LoadEvent.FINISHED:
+            self.apply_text_scale()
 
     def sync_titlebar(self, _manager, result):
         try:

@@ -2,21 +2,23 @@
 
 在本机绘制可运行的 Gazebo 场景，选择 PX4 机型并布置起点，再从编辑器启动仿真。所有长度以米计，画布采用 Gazebo 的 ENU 坐标，X 向右，Y 向上。
 
-## 打开编辑器
+## 安装并打开桌面软件
 
-需要 Linux 和 Python 3.10+。编辑器无需安装 Python 或前端依赖即可使用。启动仿真需要 Gazebo Harmonic（Gazebo Sim 8）以及已构建的 PX4 SITL。
-
-```bash
-python3 app.py
-```
-
-编辑器默认打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)，查找 `~/uav_sim_env/PX4-Autopilot`。如果 PX4 安装在其他位置，可传入路径。
+需要 Linux、Python 3.10+、GTK 3 和 WebKitGTK。Ubuntu 22.04 上缺少桌面运行库时，可安装 `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.0`。软件在独立窗口运行。
 
 ```bash
-python3 app.py --px4-dir /path/to/PX4-Autopilot
+/usr/bin/python3 install_desktop.py
 ```
 
-如果 PX4 尚未构建，可在 PX4 仓库里先执行 `make px4_sitl`。模型列表来自该构建里的 Gazebo 机型和对应模型文件。另有 `--port`、`--data-dir`、`--no-browser` 和 `--headless` 参数。
+双击桌面上的「Rapid Gazebo 仿真建图」，也可从应用菜单打开。终端启动命令为 `/usr/bin/python3 desktop.py`。
+
+启动仿真需要 Gazebo Harmonic（Gazebo Sim 8）和已构建的 PX4 SITL。软件默认查找 `~/uav_sim_env/PX4-Autopilot`，也可以通过环境变量 `PX4_DIR` 或参数指定。
+
+```bash
+/usr/bin/python3 desktop.py --px4-dir /path/to/PX4-Autopilot
+```
+
+如果 PX4 尚未构建，可在 PX4 仓库里先执行 `make px4_sitl`。模型列表来自该构建里的 Gazebo 机型和对应模型文件。
 
 ## 编辑与仿真
 

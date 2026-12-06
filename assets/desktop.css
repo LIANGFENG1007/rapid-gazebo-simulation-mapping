@@ -1,0 +1,45 @@
+headerbar.rapid-titlebar {
+  min-height: 57px;
+  padding: 0 13px;
+  color: #f3fbf6;
+  background: #142e30;
+  border: 0;
+  border-bottom: 1px solid #264647;
+  border-radius: 10px 10px 0 0;
+  box-shadow: none;
+}
+.maximized headerbar.rapid-titlebar { border-radius: 0; }
+.rapid-titlebar .rapid-brand { color: #f3fbf6; font-size: 17px; font-weight: 700; }
+.rapid-titlebar separator { background: #3a5150; }
+.rapid-titlebar .rapid-project { color: #d3e5de; font-size: 13px; }
+.rapid-titlebar .rapid-status { color: #a9cdbf; font-size: 12px; }
+.rapid-titlebar .rapid-status.dirty { color: #edb07b; }
+.rapid-titlebar .rapid-status.error { color: #ffb9a3; }
+
+.rapid-titlebar button.rapid-save {
+  min-height: 30px;
+  padding: 0 9px;
+  color: #edf8f2;
+  background: #254243;
+  border: 1px solid #486260;
+  border-radius: 6px;
+  box-shadow: none;
+  text-shadow: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rapid-titlebar button.rapid-save:hover { background: #365755; }
+.rapid-titlebar button.rapid-save:disabled { color: #8ea8a0; }
+.rapid-titlebar button.titlebutton {
+  min-width: 24px;
+  min-height: 24px;
+  margin: 0 2px;
+  padding: 0;
+  color: #d8eae2;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: none;
+}
+.rapid-titlebar button.titlebutton:hover { background: #355653; }
+.rapid-titlebar button.titlebutton.close:hover { color: #fff; background: #98534b; }

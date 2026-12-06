@@ -93,6 +93,9 @@ function saveIndicator(message, status = "saved") {
   const dot = document.createElement("i");
   node.replaceChildren(dot, document.createTextNode(message));
   node.dataset.state = status;
+  window.webkit?.messageHandlers?.rapidWindow?.postMessage(
+    JSON.stringify({ project: state.project?.name || "", label: message, status }),
+  );
 }
 
 function changed() {
@@ -653,7 +656,7 @@ element("export").addEventListener("click", attempt(async () => {
   link.href = `/api/projects/${state.project.id}/world.sdf`;
   link.download = "world.sdf";
   link.click();
-  toast("已导出 Gazebo 世界文件");
+  toast("已生成 Gazebo 世界文件");
 }));
 element("show-log").addEventListener("click", attempt(async () => {
   element("log-dialog").showModal();

@@ -470,6 +470,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             raise ClientError("JSON 无效。") from None
 
+    def log_request(self, code="-", size="-"):
+        if not self.server.quiet or str(code).startswith(("4", "5")):
+            super().log_request(code, size)
+
     def do_GET(self):
         self.route("GET")
 
@@ -538,6 +542,25 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "本地文件或服务读取失败，请检查启动终端。"}, 500)
 
 
+def default_px4_dir():
+    if value := os.environ.get("PX4_DIR"):
+        return Path(value)
+    install = Path("uav_sim_env/PX4-Autopilot")
+    current = Path.home() / install
+    return current if current.is_dir() else Path(pwd.getpwuid(os.getuid()).pw_dir) / install
+
+
+def create_server(port, data, px4_dir, headless=False, *, quiet=False):
+    data = data.expanduser().resolve()
+    store = ProjectStore(data / "projects")
+    sim = Simulation(data / "simulations", px4_dir.expanduser().resolve(), headless)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.store = store
+    server.sim = sim
+    server.quiet = quiet
+    return server
+
+
 def interrupt(_signal, _frame):
     raise KeyboardInterrupt
 
@@ -545,19 +568,12 @@ def interrupt(_signal, _frame):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    install = Path("uav_sim_env/PX4-Autopilot")
-    default_px4 = Path.home() / install
-    if not default_px4.is_dir():
-        default_px4 = Path(pwd.getpwuid(os.getuid()).pw_dir) / install
-    parser.add_argument("--px4-dir", type=Path, default=os.environ.get("PX4_DIR", default_px4))
+    parser.add_argument("--px4-dir", type=Path, default=default_px4_dir())
     parser.add_argument("--data-dir", type=Path, default=ROOT / ".data")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--headless", action="store_true", help="run Gazebo without a GUI")
     args = parser.parse_args()
-    data = args.data_dir.expanduser().resolve()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.store = ProjectStore(data / "projects")
-        server.sim = Simulation(data / "simulations", args.px4_dir.expanduser().resolve(), args.headless)
+    with create_server(args.port, args.data_dir, args.px4_dir, args.headless) as server:
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"Rapid Gazebo · {url}", flush=True)
         if not args.no_browser:

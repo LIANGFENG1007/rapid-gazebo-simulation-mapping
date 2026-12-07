@@ -8,6 +8,7 @@ const ORBIT_DRAG_PIXEL_BUDGET = 950_000;
 const ACTIVE = "#087663";
 const ORANGE = "#ba622c";
 const TRANSPARENT_WALL_OPACITY = 0.28;
+const CYLINDER_SIDES = 32;
 
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const round = (value) => Math.round(value * 10000) / 10000;
@@ -44,8 +45,16 @@ function toWorld(item, point) {
 }
 
 function outline(item) {
+  if (item.kind === "cylinder") return circlePoints(item, 4);
   return corners(item.width, item.kind === "wall" ? item.thickness : item.depth)
     .map((point) => ({ ...point, ...toWorld(item, point) }));
+}
+
+function circlePoints(item, count) {
+  return Array.from({ length: count }, (_, index) => {
+    const angle = index * 2 * Math.PI / count;
+    return { x: item.x + Math.cos(angle) * item.radius, y: item.y + Math.sin(angle) * item.radius };
+  });
 }
 
 function shade(hex, fraction) {
@@ -85,6 +94,51 @@ function pill(ctx, text, x, y, options = {}) {
   ctx.stroke();
   ctx.fillStyle = options.color || "#36695b";
   ctx.fillText(text, x, y + 0.5);
+}
+
+function sizeLabel(item) {
+  const meters = (value) => Number(value.toFixed(2));
+  if (item.kind === "cylinder") return `R ${meters(item.radius)} m`;
+  if (item.kind === "wall") return `${meters(item.width)} m`;
+  return `${meters(item.width)} × ${meters(item.depth)} m`;
+}
+
+function drawHandles(ctx, points) {
+  ctx.fillStyle = "#fcfff9";
+  ctx.strokeStyle = ACTIVE;
+  ctx.lineWidth = 1.3;
+  for (const point of points) {
+    ctx.fillRect(point.x - 4, point.y - 4, 8, 8);
+    ctx.strokeRect(point.x - 4, point.y - 4, 8, 8);
+  }
+}
+
+function insidePolygon(point, polygon) {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index++) {
+    const a = polygon[index], b = polygon[previous];
+    if ((a.y > point.y) !== (b.y > point.y) &&
+      point.x < a.x + (b.x - a.x) * (point.y - a.y) / (b.y - a.y)) inside = !inside;
+  }
+  return inside;
+}
+
+function solidsFor(item, { transparent = false, draft = false } = {}) {
+  const topColor = shade(item.color, 0.26);
+  const properties = { id: item.id, height: item.height, transparent, draft, topColor };
+  if (item.kind === "cylinder") {
+    const polygon = circlePoints(item, CYLINDER_SIDES);
+    const sides = polygon.map((_, index) => {
+      const angle = (index + 0.5) * 2 * Math.PI / CYLINDER_SIDES;
+      return shade(item.color, -0.18 + 0.15 * Math.cos(angle + 0.7));
+    });
+    return [{ ...properties, polygon, sides, curved: true }];
+  }
+  const sides = [shade(item.color, -0.37), shade(item.color, -0.20)];
+  return pieces(item).map(([x, y, width, depth]) => ({
+    ...properties, sides, polygon: corners(width, depth).map((point) =>
+      toWorld(item, { x: x + point.x, y: y + point.y })),
+  }));
 }
 
 function bounds(project) {
@@ -170,15 +224,52 @@ export class Viewport {
       y: this.plan.y - (point.y - y) / this.plan.scale };
   }
 
+  orbitWorld(point, z = 0) {
+    const { x, y, z: centerZ, scale, azimuth, elevation } = this.orbit;
+    const lateral = (point.x - this.width / 2) / scale;
+    const vertical = (point.y - this.height * 0.54) / scale;
+    const toward = (vertical + Math.cos(elevation) * (z - centerZ)) / Math.sin(elevation);
+    const a = Math.cos(azimuth), b = Math.sin(azimuth);
+    return { x: x - b * lateral + a * toward, y: y + a * lateral + b * toward };
+  }
+
   handleAt(point, item) {
     if (!item || item.kind === "wall") return null;
-    return outline(item).find((corner) => length(this.pixel(corner), point) < 11) || null;
+    const project = this.getState().mode === "3d" ? this.projection() : (vertex) => this.pixel(vertex);
+    return outline(item).find((vertex) => length(project(vertex, item.height), point) < 11) || null;
+  }
+
+  spawnAt(point) {
+    const { mode, project, vehicle } = this.getState();
+    if (mode === "2d") return length(point, this.pixel(project.spawn)) < 17;
+    const mesh = vehicle?.model === project.spawn.model && !vehicle.error ? vehicle.mesh : null;
+    const center = mesh ? vehicleCenter(project.spawn, mesh) : { ...project.spawn, z: Math.max(0.2, project.spawn.z) };
+    const pixel = this.projection()(center, center.z);
+    const radius = mesh ? clamp(mesh.radius * this.orbit.scale * 0.75, 12, 110) : 15;
+    return length(point, pixel) <= radius && !(this.orbitFaces || []).some((face) =>
+      !face.transparent && !face.draft && face.distance > pixel.distance && insidePolygon(point, face.points));
+  }
+
+  orbitItemAt(point, items) {
+    const faces = this.orbitFaces || [];
+    let transparent = null;
+    for (let index = faces.length - 1; index >= 0; index--) {
+      const face = faces[index];
+      if (face.draft || !insidePolygon(point, face.points)) continue;
+      if (!face.transparent) return items.find((item) => item.id === face.id);
+      transparent ??= face.id;
+    }
+    return items.find((item) => item.id === transparent);
   }
 
   itemAt(point, items) {
     const margin = 5 / this.plan.scale;
     let enclosing = null;
     for (const item of [...items].reverse()) {
+      if (item.kind === "cylinder") {
+        if (length(point, item) <= item.radius + margin) return item;
+        continue;
+      }
       const local = rotate(point.x - item.x, point.y - item.y, -item.yaw);
       if (pieces(item).some(([x, y, width, depth]) =>
         Math.abs(local.x - x) <= width / 2 + margin && Math.abs(local.y - y) <= depth / 2 + margin)) {
@@ -359,36 +450,34 @@ export class Viewport {
   drawItem(item, selected, draft = false, transparent = false) {
     const ctx = this.ctx;
     ctx.save();
-    for (const [x, y, width, depth] of pieces(item)) {
-      const vertices = corners(width, depth).map((point) =>
-        this.pixel(toWorld(item, { x: x + point.x, y: y + point.y })));
-      path(ctx, vertices);
-      ctx.fillStyle = draft ? "#3b9c7d80" : item.color;
-      ctx.strokeStyle = selected ? ACTIVE : shade(item.color, -0.28);
-      ctx.lineWidth = selected ? 1.1 : 0.8;
+    ctx.fillStyle = draft ? "#3b9c7d80" : item.color;
+    ctx.strokeStyle = selected ? ACTIVE : shade(item.color, -0.28);
+    ctx.lineWidth = selected ? 1.1 : 0.8;
+    const paint = () => {
       ctx.globalAlpha = transparent ? TRANSPARENT_WALL_OPACITY : 1;
       ctx.fill();
       ctx.globalAlpha = transparent && !selected ? 0.58 : 1;
       ctx.stroke();
+    };
+    const middle = this.pixel(item);
+    if (item.kind === "cylinder") {
+      ctx.beginPath();
+      ctx.arc(middle.x, middle.y, item.radius * this.plan.scale, 0, 2 * Math.PI);
+      paint();
+    } else {
+      for (const [x, y, width, depth] of pieces(item)) {
+        const vertices = corners(width, depth).map((point) =>
+          this.pixel(toWorld(item, { x: x + point.x, y: y + point.y })));
+        path(ctx, vertices);
+        paint();
+      }
     }
     ctx.globalAlpha = 1;
 
     const vertices = outline(item).map((point) => this.pixel(point));
-    if (selected && !draft && item.kind !== "wall") {
-      for (const point of vertices) {
-        ctx.fillStyle = "#fcfff9";
-        ctx.strokeStyle = ACTIVE;
-        ctx.lineWidth = 1.3;
-        ctx.fillRect(point.x - 4, point.y - 4, 8, 8);
-        ctx.strokeRect(point.x - 4, point.y - 4, 8, 8);
-      }
-    }
+    if (selected && !draft && item.kind !== "wall") drawHandles(ctx, vertices);
     if (selected) {
-      const width = Number(item.width.toFixed(2));
-      const depth = Number(item.depth.toFixed(2));
-      const label = item.kind === "wall" ? `${width} m` : `${width} × ${depth} m`;
-      const middle = this.pixel(item);
-      pill(ctx, label, middle.x,
+      pill(ctx, sizeLabel(item), middle.x,
         Math.min(...vertices.map((point) => point.y)) - 16, { color: "#136655" });
     }
     ctx.restore();
@@ -432,22 +521,14 @@ export class Viewport {
     };
   }
 
-  orbitBoxes(scene) {
+  orbitSolids(scene) {
     if (this.orbitScene?.project !== scene) {
-      const boxes = (scene?.items || []).flatMap((item) => {
-        const colors = [shade(item.color, -0.37), shade(item.color, -0.20), shade(item.color, 0.26)];
-        return pieces(item).map(([x, y, width, depth]) => ({
-          id: item.id,
-          height: item.height,
-          transparent: scene.transparentWalls && item.id === scene.boundary,
-          colors,
-          polygon: corners(width, depth).map((point) =>
-            toWorld(item, { x: x + point.x, y: y + point.y })),
-        }));
-      });
-      this.orbitScene = { project: scene, boxes };
+      const solids = (scene?.items || []).flatMap((item) => solidsFor(item, {
+        transparent: scene.transparentWalls && item.id === scene.boundary,
+      }));
+      this.orbitScene = { project: scene, solids };
     }
-    return this.orbitScene?.boxes || [];
+    return this.orbitScene?.solids || [];
   }
 
   drawVehicle(state, project, ratio) {
@@ -462,7 +543,7 @@ export class Viewport {
       const center = vehicleCenter(spawn, info.mesh);
       const point = project(center, center.z);
       const visible = this.vehicleView.draw({ mesh: info.mesh, spawn, center, point, orbit: this.orbit,
-        boxes: this.orbitBoxes(state.project), ratio });
+        solids: this.orbitSolids(state.project), ratio });
       if (visible) {
         const labelOffset = Math.max(20, info.mesh.radius * this.orbit.scale * 0.82 + 16);
         pill(this.ctx, "模型起点", point.x, point.y + labelOffset,
@@ -511,39 +592,42 @@ export class Viewport {
     ctx.stroke();
 
     const faces = [];
-    const addFace = (points, color, selected, transparent) => {
-      const distance = points.reduce((sum, point) => sum + point.distance, 0) / 4;
-      faces.push({ points, color, selected, distance, transparent });
+    const addFace = (points, color, solid, curvedSide = false) => {
+      const distance = points.reduce((sum, point) => sum + point.distance, 0) / points.length;
+      faces.push({ points, color, distance, curvedSide, id: solid.id, draft: solid.draft,
+        transparent: solid.transparent, selected: !solid.draft && state.selection === solid.id });
     };
+    const scene = this.orbitSolids(state.project);
+    const solids = state.preview ? [...scene, ...solidsFor(state.preview, { draft: true })] : scene;
     ctx.beginPath();
-    for (const box of this.orbitBoxes(state.project)) {
-      const selected = state.selection === box.id;
-      const ground = box.polygon.map((point) => project(point));
-      const top = box.polygon.map((point) => project(point, box.height));
+    for (const solid of solids) {
+      const ground = solid.polygon.map((point) => project(point));
+      const top = solid.polygon.map((point) => project(point, solid.height));
       appendPath(ctx, ground.map((point) => ({ x: point.x + 4, y: point.y + 3 })));
-      for (let index = 0; index < 4; index++) {
-        const next = (index + 1) % 4;
+      for (let index = 0; index < ground.length; index++) {
+        const next = (index + 1) % ground.length;
         const a = ground[index];
         const b = ground[next];
         const c = top[next];
         const d = top[index];
         const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if (area < 0) addFace([a, b, c, d], box.colors[index % 2], selected, box.transparent);
+        if (area < 0) addFace([a, b, c, d], solid.sides[index % solid.sides.length], solid, solid.curved);
       }
-      addFace(top, box.colors[2], selected, box.transparent);
+      addFace(top, solid.topColor, solid);
     }
     ctx.fillStyle = "#35685a19";
     ctx.fill();
 
     faces.sort((a, b) => a.distance - b.distance);
+    this.orbitFaces = faces;
     for (const face of faces) {
       path(ctx, face.points);
       ctx.lineWidth = face.selected ? 1.2 : 0.8;
       ctx.fillStyle = face.color;
-      ctx.strokeStyle = face.selected ? "#176e5c" : "#42685f85";
-      ctx.globalAlpha = face.transparent ? TRANSPARENT_WALL_OPACITY : 1;
+      ctx.strokeStyle = face.curvedSide ? face.color : face.selected ? "#176e5c" : "#42685f85";
+      ctx.globalAlpha = face.draft ? 0.55 : face.transparent ? TRANSPARENT_WALL_OPACITY : 1;
       ctx.fill();
-      ctx.globalAlpha = face.transparent && !face.selected ? 0.58 : 1;
+      if (face.transparent) ctx.globalAlpha = face.selected ? 1 : 0.58;
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
@@ -558,6 +642,15 @@ export class Viewport {
       ctx.setLineDash([5, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+
+    const selected = state.project?.items.find((item) => item.id === state.selection);
+    const labelled = state.preview || (state.tool === "select" ? selected : null);
+    if (labelled) {
+      const vertices = outline(labelled).map((point) => project(point, labelled.height));
+      if (!state.preview && labelled.kind !== "wall") drawHandles(ctx, vertices);
+      const center = project(labelled, labelled.height);
+      pill(ctx, sizeLabel(labelled), center.x, Math.min(...vertices.map((point) => point.y)) - 16);
     }
 
     if (state.project && !this.drawVehicle(state, project, ratio)) {

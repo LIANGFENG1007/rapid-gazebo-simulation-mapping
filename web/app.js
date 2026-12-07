@@ -13,6 +13,7 @@ const icons = {
   rectangle: '<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M8 9h8v6H8Z"/>',
   line: '<path d="m6 18 12-12"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/>',
   box: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" fill-opacity=".16"/><path d="m6 14 8-8m-3 12 7-7"/>',
+  cylinder: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/>',
   cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
   grid: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/>',
   magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4H6Zm0 4h4m4 0h4"/>',
@@ -31,8 +32,8 @@ const icons = {
   x: '<path d="m6 6 12 12M18 6 6 18"/>',
 };
 
-const toolName = { room: "矩形障碍物", wall: "直线墙", block: "实体障碍物" };
-const toolIcon = { room: "rectangle", wall: "line", block: "box" };
+const toolName = { room: "矩形障碍物", wall: "直线墙", block: "实体障碍物", cylinder: "圆柱体" };
+const toolIcon = { room: "rectangle", wall: "line", block: "box", cylinder: "cylinder" };
 const element = (id) => document.getElementById(id);
 const canvas = element("scene");
 const state = {
@@ -196,11 +197,12 @@ function renderObject() {
     const isSpawn = state.selection === "spawn";
     panel.innerHTML = `<div class="panel-heading"><span class="panel-icon">${icon(isSpawn ? "pin" : "cursor")}</span>
       <div><h3>${isSpawn ? "模型起点" : "未选择对象"}</h3></div></div>
-      <p class="empty-object">${isSpawn ? "在 2D 俯视拖动橙色标记，或在下方输入坐标。" : "选择墙体或障碍物以编辑尺寸及颜色。"}</p>`;
+      <p class="empty-object">${isSpawn ? "拖动起点或在下方输入坐标。" : "选择墙体或障碍物以编辑尺寸及颜色。"}</p>`;
     return;
   }
   const perimeter = item.id === state.project.boundary;
-  const size = field("width", item.kind === "wall" ? "墙长" : "宽度", 0.1)
+  const size = item.kind === "cylinder" ? field("radius", "半径", 0.05) + field("height", "高度", 0.1)
+    : field("width", item.kind === "wall" ? "墙长" : "宽度", 0.1)
     + (item.kind === "wall" ? field("thickness", "墙厚", 0.02) : field("depth", "长度", 0.1))
     + field("height", item.kind === "block" ? "高度" : "墙高", 0.1)
     + (item.kind === "room" ? field("thickness", "墙厚", 0.02) : field("yaw", "旋转", 5, "°"));
@@ -222,7 +224,7 @@ function renderObject() {
         const maxSide = perimeter ? 1400 : 200;
         const limits = {
           width: [0.1, maxSide], depth: [0.1, maxSide], height: [0.05, 50],
-          thickness: [0.02, 10], yaw: [-360, 360],
+          thickness: [0.02, 10], yaw: [-360, 360], radius: [0.05, 100],
         };
         if (item.kind === "room") {
           limits.width[0] = limits.depth[0] = Math.max(0.1, item.thickness * 2 + 0.02);
@@ -337,7 +339,6 @@ function setMode(mode) {
   element("mode-label").textContent = plan ? "顶视平面 · XY" : "空间视图 · XYZ";
   element("footer-mode").textContent = plan ? "2D 顶视" : "3D 预览";
   element("north").hidden = !plan;
-  element("snap").disabled = !plan;
   element("cursor-pos").hidden = !plan;
   loadVehicle();
   updateHint();
@@ -347,7 +348,6 @@ function setMode(mode) {
 function setTool(tool) {
   state.tool = tool;
   state.placeSpawn = false;
-  if (tool !== "select" && state.mode !== "2d") setMode("2d");
   for (const button of document.querySelectorAll(".tool")) {
     const active = button.dataset.tool === tool;
     button.classList.toggle("active", active);
@@ -363,12 +363,15 @@ function updateHint() {
     room: "按住并拖动，绘制矩形障碍物",
     wall: "按住并拖动，绘制直线墙",
     block: "按住并拖动，绘制实体障碍物",
+    cylinder: "从圆心向外拖动，绘制圆柱体",
   };
-  const message = state.mode === "3d" ? "左键旋转 · 中键拖动平移 · 滚轮缩放"
-    : state.placeSpawn ? "点击画布放置模型起点 · Esc 取消" : instructions[state.tool];
+  const message = state.placeSpawn ? "点击画布放置模型起点 · Esc 取消"
+    : state.mode === "3d" && state.tool === "select" ? "拖动物体移动 · 拖动空白处旋转 · 中键平移"
+    : instructions[state.tool];
   element("hint").textContent = message;
   canvas.style.cursor = ["orbit", "orbit-pan", "pan"].includes(state.gesture?.kind) ? "grabbing"
-    : state.space || state.mode === "3d" ? "grab" : state.placeSpawn || state.tool !== "select" ? "crosshair" : "default";
+    : state.placeSpawn || state.tool !== "select" ? "crosshair"
+    : state.space || state.mode === "3d" ? "grab" : "default";
 }
 
 function placeSpawn() {
@@ -389,6 +392,10 @@ function snapPoint(point) {
 }
 
 function draftItem(start, end, kind) {
+  if (kind === "cylinder") {
+    return { kind, ...start, radius: clamp(snapped(length(start, end)), 0, 100),
+      height: 1.5, color: "#8ea9a2" };
+  }
   const width = Math.abs(end.x - start.x);
   const depth = Math.abs(end.y - start.y);
   const item = {
@@ -412,19 +419,17 @@ function draftItem(start, end, kind) {
 
 function beginGesture(event) {
   if (!state.project || state.gesture || ![0, 1].includes(event.button)) return;
+  const spatial = state.mode === "3d";
   const pixel = viewport.point(event);
-  if (state.mode === "2d" && (pixel.x < 26 || pixel.y < 26)) return;
+  if (!spatial && (pixel.x < 26 || pixel.y < 26)) return;
   event.preventDefault();
   canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(event.pointerId);
-  const point = viewport.world(pixel);
+  const point = spatial ? viewport.orbitWorld(pixel) : viewport.world(pixel);
   let gesture = { pointerId: event.pointerId, pixel, point, last: pixel, moved: false };
 
-  if (state.mode === "3d") {
-    gesture.kind = event.button === 1 || state.space ? "orbit-pan" : "orbit";
-    gesture.last = { x: event.clientX, y: event.clientY };
-  } else if (state.space || event.button === 1) {
-    gesture.kind = "pan";
+  if (state.space || event.button === 1) {
+    gesture.kind = spatial ? "orbit-pan" : "pan";
   } else if (state.placeSpawn) {
     Object.assign(state.project.spawn, snapPoint(point));
     state.placeSpawn = false;
@@ -439,16 +444,23 @@ function beginGesture(event) {
     const item = currentItem();
     const handle = viewport.handleAt(pixel, item);
     if (handle) {
-      Object.assign(gesture, { kind: "size", item, handle, original: { ...item } });
-    } else if (length(pixel, viewport.pixel(state.project.spawn)) < 17) {
+      Object.assign(gesture, { kind: "size", item, handle, original: { ...item },
+        plane: spatial ? item.height : 0 });
+    } else if (viewport.spawnAt(pixel)) {
       select("spawn");
       Object.assign(gesture, { kind: "move", item: state.project.spawn, original: { ...state.project.spawn } });
     } else {
-      const target = viewport.itemAt(point, state.project.items);
+      const target = spatial ? viewport.orbitItemAt(pixel, state.project.items)
+        : viewport.itemAt(point, state.project.items);
       select(target?.id || null);
-      gesture = target && target.id !== state.project.boundary
-        ? { ...gesture, kind: "move", item: target, original: { ...target } } : null;
+      if (target && target.id !== state.project.boundary) {
+        Object.assign(gesture, { kind: "move", item: target, original: { ...target } });
+      } else if (spatial) gesture.kind = "orbit";
+      else gesture = null;
     }
+  }
+  if (gesture?.kind === "orbit" || gesture?.kind === "orbit-pan") {
+    gesture.last = { x: event.clientX, y: event.clientY };
   }
   state.gesture = gesture;
   updateHint();
@@ -457,6 +469,10 @@ function beginGesture(event) {
 
 function resizeItem(gesture, point) {
   const { item, original, handle } = gesture;
+  if (item.kind === "cylinder") {
+    item.radius = clamp(snapped(length(original, point)), 0.05, 100);
+    return;
+  }
   const local = rotate(point.x - original.x, point.y - original.y, -original.yaw);
   const min = item.kind === "room" ? Math.max(0.1, item.thickness * 2 + 0.02) : 0.1;
   if (item.id === state.project.boundary) {
@@ -477,8 +493,9 @@ function resizeItem(gesture, point) {
 
 function updateGesture(event) {
   const gesture = state.gesture;
-  if (state.mode === "3d") {
-    if (gesture && gesture.pointerId === event.pointerId) {
+  const spatial = state.mode === "3d";
+  if (gesture?.kind === "orbit" || gesture?.kind === "orbit-pan") {
+    if (gesture.pointerId === event.pointerId) {
       const dx = event.clientX - gesture.last.x;
       const dy = event.clientY - gesture.last.y;
       if (dx || dy) {
@@ -491,24 +508,31 @@ function updateGesture(event) {
     return;
   }
   const pixel = viewport.point(event);
-  const point = viewport.world(pixel);
-  element("cursor-pos").textContent = `X ${point.x.toFixed(2)}  Y ${point.y.toFixed(2)}`;
-  state.pointer = snapPoint(point);
+  const point = spatial ? viewport.orbitWorld(pixel, gesture?.plane) : viewport.world(pixel);
+  if (!spatial) {
+    element("cursor-pos").textContent = `X ${point.x.toFixed(2)}  Y ${point.y.toFixed(2)}`;
+  }
+  if (!spatial || state.placeSpawn) state.pointer = snapPoint(point);
   if (!gesture || gesture.pointerId !== event.pointerId) {
     if (state.placeSpawn) viewport.invalidate();
     return;
   }
   if (length(gesture.pixel, pixel) > 2) gesture.moved = true;
   if (gesture.kind === "pan") viewport.pan(gesture.last, pixel);
-  if (gesture.kind === "draw") state.preview = draftItem(gesture.start, snapPoint(point), gesture.tool);
+  if (gesture.kind === "draw") {
+    const end = gesture.tool === "cylinder" ? point : snapPoint(point);
+    state.preview = draftItem(gesture.start, end, gesture.tool);
+  }
   if (gesture.kind === "move" && gesture.moved) {
     const original = gesture.original;
     Object.assign(gesture.item, snapPoint({ x: original.x + point.x - gesture.point.x, y: original.y + point.y - gesture.point.y }));
     if (state.selection === "spawn") renderSpawn();
+    else if (spatial) viewport.sceneChanged();
   }
   if (gesture.kind === "size" && gesture.moved) {
     resizeItem(gesture, point);
     refreshObjectValues(gesture.item);
+    if (spatial) viewport.sceneChanged();
   }
   gesture.last = pixel;
   viewport.invalidate();
@@ -522,7 +546,8 @@ function finishGesture(event) {
   if (gesture.kind === "draw" && state.preview && gesture.moved && !cancelled) {
     const item = state.preview;
     if (state.project.items.length >= 301) toast("每个项目最多可保存 300 个内部对象。", true);
-    else if (item.width >= 0.24 && (item.kind === "wall" || item.depth >= 0.24)) {
+    else if (item.kind === "cylinder" ? item.radius >= 0.05
+      : item.width >= 0.24 && (item.kind === "wall" || item.depth >= 0.24)) {
       item.id = crypto.randomUUID().replaceAll("-", "");
       const count = state.project.items.filter((saved) => saved.kind === item.kind && saved.id !== state.project.boundary).length + 1;
       item.name = `${toolName[item.kind]} ${count}`;
@@ -536,7 +561,10 @@ function finishGesture(event) {
     if (cancelled) {
       Object.assign(gesture.item, gesture.original);
       if (state.selection === "spawn") renderSpawn();
-      else if (currentItem()) refreshObjectValues(gesture.item);
+      else if (currentItem()) {
+        refreshObjectValues(gesture.item);
+        viewport.sceneChanged();
+      }
     } else changed();
   }
   state.preview = null;
@@ -773,7 +801,7 @@ document.addEventListener("keydown", (event) => {
     viewport.invalidate();
   }
   if (event.key === "Delete") deleteObject();
-  const tool = { v: "select", r: "room", l: "wall", b: "block" }[event.key.toLowerCase()];
+  const tool = { v: "select", r: "room", l: "wall", b: "block", c: "cylinder" }[event.key.toLowerCase()];
   if (tool) setTool(tool);
 });
 document.addEventListener("keyup", (event) => {

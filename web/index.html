@@ -42,6 +42,7 @@
           <button class="tool" data-tool="room" title="矩形障碍物 (R)" aria-pressed="false"><span data-icon="rectangle"></span><span>矩形障碍物</span><kbd>R</kbd></button>
           <button class="tool" data-tool="wall" title="直线墙 (L)" aria-pressed="false"><span data-icon="line"></span><span>直线墙</span><kbd>L</kbd></button>
           <button class="tool" data-tool="block" title="实体障碍物 (B)" aria-pressed="false"><span data-icon="box"></span><span>实体障碍物</span><kbd>B</kbd></button>
+          <button class="tool" data-tool="cylinder" title="圆柱体 (C)" aria-pressed="false"><span data-icon="cylinder"></span><span>圆柱体</span><kbd>C</kbd></button>
         </div>
       </section>
       <section class="layer-section" aria-label="场景对象">
@@ -61,7 +62,7 @@
         <button id="snap" class="button snap-button active" title="切换网格吸附" aria-pressed="true"><span data-icon="magnet"></span><span>0.25 m</span></button>
       </div>
       <div class="drawing">
-        <canvas id="scene" tabindex="0" aria-label="地图画布。在二维模式绘制和拖动对象，在三维模式拖动旋转视角。"></canvas>
+        <canvas id="scene" tabindex="0" aria-label="地图画布。可在二维和三维模式绘制、移动和调整对象。三维模式下拖动空白处旋转视角。"></canvas>
         <div id="north" class="north" aria-hidden="true"><b>N</b><span></span></div>
         <div class="viewport-controls">
           <button id="zoom-in" class="icon-button" title="放大" aria-label="放大" data-icon="plus"></button>

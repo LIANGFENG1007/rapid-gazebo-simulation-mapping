@@ -66,10 +66,20 @@ def clean_item(value, boundary):
     kind = value.get("kind")
     item_id = value.get("id")
     color = value.get("color")
-    if kind not in ("room", "wall", "block") or not isinstance(item_id, str) or not ID.fullmatch(item_id):
+    if kind not in ("room", "wall", "block", "cylinder") or not isinstance(item_id, str) or not ID.fullmatch(item_id):
         raise ClientError("场景对象类型或标识无效。")
     if not isinstance(color, str) or not COLOR.fullmatch(color):
-        raise ClientError("请输入有效的墙体颜色。")
+        raise ClientError("请输入有效的对象颜色。")
+    item = {
+        "id": item_id, "kind": kind, "name": title(value.get("name")),
+        "x": number(value.get("x"), -500, 500),
+        "y": number(value.get("y"), -500, 500),
+        "height": number(value.get("height"), 0.05, 50),
+        "color": color.lower(),
+    }
+    if kind == "cylinder":
+        return {**item, "radius": number(value.get("radius"), 0.05, 100)}
+
     max_side = 1400 if item_id == boundary else 200
     width = number(value.get("width"), 0.1, max_side)
     depth = number(value.get("depth"), 0.1, max_side)
@@ -77,12 +87,8 @@ def clean_item(value, boundary):
     if kind == "room" and thickness * 2 >= min(width, depth):
         raise ClientError("墙厚必须小于围墙较短一边的一半。")
     return {
-        "id": item_id, "kind": kind, "name": title(value.get("name")),
-        "x": number(value.get("x"), -500, 500),
-        "y": number(value.get("y"), -500, 500),
-        "width": width, "depth": depth, "thickness": thickness,
-        "height": number(value.get("height"), 0.05, 50),
-        "yaw": number(value.get("yaw"), -360, 360), "color": color.lower(),
+        **item, "width": width, "depth": depth, "thickness": thickness,
+        "yaw": number(value.get("yaw"), -360, 360),
     }
 
 
@@ -139,7 +145,10 @@ def initialize_boundary(project):
                       and item["name"] in ("场地围墙", "外围墙")), None)
     if perimeter is None:
         # Enclose existing content without moving its geometry.
-        spans = [math.hypot(item["width"], item["depth"]) / 2 for item in items]
+        spans = [
+            item["radius"] if item["kind"] == "cylinder" else math.hypot(item["width"], item["depth"]) / 2
+            for item in items
+        ]
         spawn = project["spawn"]
         width = max([abs(spawn["x"]) + 1, 5] +
                     [abs(item["x"]) + span + 1 for item, span in zip(items, spans)])
@@ -238,17 +247,23 @@ def add(parent, tag, text=None, **attrs):
     return element
 
 
-def box(link, name, size, local_pose, rgba, transparency=None):
+def solid(link, name, local_pose, rgba, geometry, dimensions, transparency=None):
     for tag in ("collision", "visual"):
         shape = add(link, tag, name=f"{name}_{tag}")
         add(shape, "pose", local_pose)
-        add(add(add(shape, "geometry"), "box"), "size", size)
+        body = add(add(shape, "geometry"), geometry)
+        for key, value in dimensions.items():
+            add(body, key, value)
         if tag == "visual":
             if transparency:
                 add(shape, "transparency", transparency)
             material = add(shape, "material")
             add(material, "ambient", rgba)
             add(material, "diffuse", rgba)
+
+
+def box(link, name, size, local_pose, rgba, transparency=None):
+    solid(link, name, local_pose, rgba, "box", {"size": size}, transparency)
 
 
 def world_name(project):
@@ -306,9 +321,13 @@ def sdf_bytes(project, px4_plugins=()):
     for item in project["items"]:
         model = add(world, "model", name=f"{item['kind']}_{item['id']}")
         add(model, "static", "true")
-        add(model, "pose", vector(item["x"], item["y"], 0, 0, 0, math.radians(item["yaw"])))
+        add(model, "pose", vector(item["x"], item["y"], 0, 0, 0, math.radians(item.get("yaw", 0))))
         link = add(model, "link", name="structure")
         rgb = [int(item["color"][index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        if item["kind"] == "cylinder":
+            solid(link, "body", vector(0, 0, item["height"] / 2, 0, 0, 0), vector(*rgb, 1),
+                  "cylinder", {"radius": vector(item["radius"]), "length": vector(item["height"])})
+            continue
         perimeter = item["id"] == project["boundary"]
         transparency = "0.72" if perimeter and project.get("transparentWalls", False) else None
         for index, (x, y, width, depth) in enumerate(pieces(item), 1):

@@ -56,18 +56,18 @@ function shaderProgram(gl) {
   return program;
 }
 
-function depthVertices(boxes) {
+function depthVertices(solids) {
   const vertices = [];
   function quad(a, b, c, d) {
     for (const p of [a, b, c, a, c, d]) vertices.push(...p);
   }
-  for (const { polygon, height, transparent } of boxes) {
+  for (const { polygon, height, transparent } of solids) {
     if (transparent) continue;
     const base = polygon.map(({ x, y }) => [x, y, 0]);
     const top = polygon.map(({ x, y }) => [x, y, height]);
-    quad(...top);
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
+    for (let i = 1; i < top.length - 1; i++) vertices.push(...top[0], ...top[i], ...top[i + 1]);
+    for (let i = 0; i < polygon.length; i++) {
+      const j = (i + 1) % polygon.length;
       quad(base[i], base[j], top[j], top[i]);
     }
   }
@@ -110,7 +110,7 @@ export class VehicleView {
     this.canvas.remove();
   }
 
-  draw({ mesh, spawn, center, point, orbit, boxes, ratio }) {
+  draw({ mesh, spawn, center, point, orbit, solids, ratio }) {
     const gl = this.gl;
     const canvas = this.canvas;
     if (gl.isContextLost()) {
@@ -147,11 +147,11 @@ export class VehicleView {
     // Existing opaque walls and obstacles can hide the aircraft. The map
     // renderer still draws their appearance on the underlying canvas.
     gl.bindBuffer(gl.ARRAY_BUFFER, this.depthBuffer);
-    if (this.boxes !== boxes) {
-      const vertices = depthVertices(boxes);
+    if (this.solids !== solids) {
+      const vertices = depthVertices(solids);
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       this.wallVertices = vertices.length / 3;
-      this.boxes = boxes;
+      this.solids = solids;
     }
     gl.enableVertexAttribArray(this.position);
     gl.disableVertexAttribArray(this.normal);
